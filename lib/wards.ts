@@ -283,12 +283,14 @@ export function detectAvadiWard(
 export async function reverseGeocodeAvadi(
   lat: number,
   lng: number,
+  signal?: AbortSignal,
 ): Promise<DetectedLocation> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
   const response = await fetch(url, {
     headers: {
       "Accept-Language": "en",
     },
+    signal,
   });
 
   if (!response.ok) {
