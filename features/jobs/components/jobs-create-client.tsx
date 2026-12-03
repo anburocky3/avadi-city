@@ -36,6 +36,11 @@ import {
   AVADI_WARD_COORDINATES,
   getAvadiStreetCoordinates,
 } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 import "leaflet/dist/leaflet.css";
 
 // Dynamically import MapLocationPicker to avoid SSR issues with Leaflet
@@ -319,6 +324,9 @@ export default function JobCreateClient() {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [address, setAddress] = useState("");
   const [mapError, setMapError] = useState<string | null>(null);
+  const [isResolvingCoords, setIsResolvingCoords] = useState(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
 
   // Default geographical center for interactive map display before street selection
   const defaultMapCenter = useMemo(() => {
@@ -374,9 +382,10 @@ export default function JobCreateClient() {
   // Field validation errors
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Clean up blob URL on unmount
+  // Clean up blob URL and in-flight coordinate lookups on unmount
   useEffect(() => {
     return () => {
+      coordAbortRef.current?.abort();
       if (imagePreview && imagePreview.startsWith("blob:")) {
         URL.revokeObjectURL(imagePreview);
       }
@@ -402,6 +411,12 @@ export default function JobCreateClient() {
     const query = e.target.value;
     setStreetQuery(query);
     setHasSearchedLocation(true);
+    coordAbortRef.current?.abort();
+    setIsResolvingCoords(false);
+
+    if (fieldErrors.location) {
+      setFieldErrors((prev) => ({ ...prev, location: "" }));
+    }
 
     // Invalidate previous selection and coordinates immediately if user alters the text
     if (
@@ -415,6 +430,11 @@ export default function JobCreateClient() {
     }
 
     if (!query.trim()) {
+      setStreetResults([]);
+      return;
+    }
+
+    if (parseCoordinateInput(query).kind !== "none") {
       setStreetResults([]);
       return;
     }
@@ -434,6 +454,64 @@ export default function JobCreateClient() {
     }
 
     setStreetResults([...prefixMatches, ...otherMatches].slice(0, 15));
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside the same Area / Street input
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(streetQuery);
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setFieldErrors((prev) => ({ ...prev, location: parsed.reason }));
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setMapError(msg);
+      setFieldErrors((prev) => ({ ...prev, location: msg }));
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setHasSearchedLocation(false);
+    setMapError(null);
+    setFieldErrors((prev) => ({ ...prev, location: "" }));
+    setLatitude(parsed.lat);
+    setLongitude(parsed.lng);
+    setMapZoom(16);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.locationName);
+      setWard(resolved.wardNo);
+      setSelectedStreetRecord(resolved.streetRecord);
+      if (!address.trim()) {
+        setAddress(`${resolved.locationName}, Avadi (Ward ${resolved.wardNo})`);
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
   };
 
   const handleSelectStreet = (item: StreetItem) => {
@@ -1868,15 +1946,34 @@ export default function JobCreateClient() {
                     {/* Street autocomplete input */}
                     <div ref={locationContainerRef} className="relative">
                       <div className="relative">
-                        <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                          <Search size={16} />
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCoordinateSearch()}
+                          aria-label="Search area or coordinates"
+                          className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 hover:text-orange-500 transition cursor-pointer"
+                        >
+                          {isResolvingCoords ? (
+                            <Loader2
+                              size={16}
+                              className="animate-spin text-orange-500"
+                            />
+                          ) : (
+                            <Search size={16} />
+                          )}
+                        </button>
                         <input
                           id="street-search-input"
                           type="text"
                           value={streetQuery}
                           onChange={handleStreetSearch}
-                          placeholder="Search street, colony, or area in Avadi (e.g. CTH Road, Kamaraj Nagar)..."
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void handleCoordinateSearch();
+                            }
+                          }}
+                          placeholder="Search street, area, or paste coordinates (e.g. 13.1147, 80.1010)..."
                           className={`w-full pl-10 pr-4 py-3 rounded-2xl border text-xs sm:text-sm font-semibold bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500 transition ${
                             fieldErrors.location
                               ? "border-rose-500 ring-1 ring-rose-500/30"
