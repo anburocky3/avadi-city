@@ -4,11 +4,8 @@ import { Metadata } from "next";
 import { ArrowLeft, MapPin } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { SkeletonLoader } from "@/components/shared-components";
-import {
-  PlaceCardDetailsClient,
-  PlaceDetails,
-  ReviewStats,
-} from "@/features/explore-places/components/place-card-detail";
+import { PlaceCardDetailsClient } from "@/features/explore-places/components/place-card-detail";
+import { PlaceDetail, PlaceReviewStats } from "@/features/explore-places/types";
 
 export const dynamic = "force-dynamic";
 
@@ -77,7 +74,7 @@ export default async function PlaceCardDetailsPage({ params }: PageProps) {
   const { id } = await params;
 
   let placeRecord: ExplorePlaceRecord = null;
-  let statsData: ReviewStats = {
+  let statsData: PlaceReviewStats = {
     averageRating: null,
     reviewCount: 0,
   };
@@ -178,7 +175,7 @@ export default async function PlaceCardDetailsPage({ params }: PageProps) {
       ? `${placeRecord.openingTime} – ${placeRecord.closingTime}`
       : "Timings vary";
 
-  const formattedPlace: PlaceDetails = {
+  const formattedPlace: PlaceDetail = {
     id: placeRecord.id,
     name: placeRecord.name,
     category: placeRecord.category,
@@ -193,7 +190,12 @@ export default async function PlaceCardDetailsPage({ params }: PageProps) {
     openingTime: placeRecord.openingTime,
     closingTime: placeRecord.closingTime,
     entryFeeType: placeRecord.entryFeeType,
+    pricingType: placeRecord.pricingType,
     entryFeeAmount: placeRecord.entryFeeAmount,
+    minimumPrice: placeRecord.minimumPrice,
+    maximumPrice: placeRecord.maximumPrice,
+    pricingDetails: placeRecord.pricingDetails,
+    pricingContact: placeRecord.pricingContact,
     activities: activitiesArr,
     visitorTypes: Array.isArray(placeRecord.visitorTypes)
       ? (placeRecord.visitorTypes as string[])
