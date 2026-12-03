@@ -83,6 +83,16 @@ const CATEGORIES = [
     icon: "🛍️",
   },
   { id: "Art & Community Spaces", name: "Art & Community Spaces", icon: "🎨" },
+  {
+    id: "Education & Institutions",
+    name: "Education & Institutions",
+    icon: "🎓",
+  },
+  {
+    id: "Government & Public Services",
+    name: "Government & Public Services",
+    icon: "🏛️",
+  },
 ];
 
 // 2. Activities mapped dynamically by Place Category
@@ -158,6 +168,34 @@ const CATEGORY_ACTIVITIES: Record<string, string[]> = {
     "Cultural Programs",
     "Community Activities",
     "Educational Visits",
+  ],
+  "Education & Institutions": [
+    "Engineering Colleges",
+    "Arts and Science Colleges",
+    "Schools",
+    "Universities",
+    "Training Institutes",
+    "Educational Research Institutions",
+    "Campus Visit",
+    "Workshops & Seminars",
+    "Library & Research",
+    "Educational Visits",
+  ],
+  "Government & Public Services": [
+    "Government offices",
+    "Taluk offices",
+    "RTO offices",
+    "Police stations",
+    "Post offices",
+    "Municipal offices",
+    "Revenue offices",
+    "Electricity Board (EB) offices",
+    "Government service centres",
+    "Courts",
+    "Collectorate offices",
+    "Government hospitals",
+    "Public Service Enquiry",
+    "Document & Certificate Services",
   ],
 };
 
@@ -1200,7 +1238,7 @@ export default function PlaceCreateClient() {
                         }`}
                       >
                         <span className="text-xl shrink-0">{cat.icon}</span>
-                        <span className="text-xs sm:text-sm leading-tight">
+                        <span className="text-xs sm:text-sm leading-tight min-w-0">
                           {cat.name}
                         </span>
                       </button>

@@ -43,6 +43,8 @@ import {
 } from "../types";
 import {
   ACCESSIBILITY_FACILITIES,
+  matchesPlaceCategory,
+  matchesPlaceSearch,
   placeCategories,
   RATING_INTERPRETATIONS,
 } from "../constants/explore-places.data";
@@ -290,42 +292,16 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
   const filteredPlaces = useMemo(() => {
     let list = initialPlaces;
 
-    // Category filter with backward-compatibility aliases
+    // Category filter with backward-compatibility aliases and classification rules
     if (selectedCategory !== "All") {
-      list = list.filter((place) => {
-        if (place.category === selectedCategory) return true;
-        if (
-          selectedCategory === "Parks & Gardens" &&
-          (place.category === "Parks" || place.category === "Parks & Gardens")
-        )
-          return true;
-        if (
-          selectedCategory === "Parks" &&
-          (place.category === "Parks" || place.category === "Parks & Gardens")
-        )
-          return true;
-        if (
-          selectedCategory === "Historical Places" &&
-          (place.category === "Historical Places" ||
-            place.category === "Famous Spots")
-        )
-          return true;
-        return false;
-      });
+      list = list.filter((place) =>
+        matchesPlaceCategory(place, selectedCategory),
+      );
     }
 
     // Search query filter
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(
-        (place) =>
-          place.name.toLowerCase().includes(q) ||
-          place.description.toLowerCase().includes(q) ||
-          place.address.toLowerCase().includes(q) ||
-          (place.category && place.category.toLowerCase().includes(q)) ||
-          (place.activities &&
-            place.activities.some((a) => a.toLowerCase().includes(q))),
-      );
+      list = list.filter((place) => matchesPlaceSearch(place, searchQuery));
     }
 
     return list;
