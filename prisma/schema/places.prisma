@@ -15,6 +15,11 @@ model ExplorePlace {
   closingTime       String?  @map("closing_time")
   entryFeeType      String   @default("Free Entry") @map("entry_fee_type") // "Free Entry" | "Paid Entry"
   entryFeeAmount    Float?   @map("entry_fee_amount")
+  pricingType       String?  @map("pricing_type") // "FREE" | "FIXED" | "VARIABLE" | "CONTACT_FOR_PRICING"
+  minimumPrice      Float?   @map("minimum_price")
+  maximumPrice      Float?   @map("maximum_price")
+  pricingDetails    String?  @db.Text @map("pricing_details")
+  pricingContact    String?  @db.Text @map("pricing_contact")
 
   // Media
   imageUrl          String?  @db.Text @map("image_url")

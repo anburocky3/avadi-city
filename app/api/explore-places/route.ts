@@ -6,6 +6,7 @@ import * as zod from "zod";
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { validateAndNormalizePricing } from "@/features/explore-places/pricing";
 
 const createPlaceSchema = zod.object({
   name: zod.string().trim().min(2, "Place Name must be at least 2 characters").max(150),
@@ -26,7 +27,12 @@ const createPlaceSchema = zod.object({
   openingTime: zod.string().trim().max(50).optional().nullable(),
   closingTime: zod.string().trim().max(50).optional().nullable(),
   entryFeeType: zod.string().trim().default("Free Entry"),
-  entryFeeAmount: zod.coerce.number().min(0).optional().nullable(),
+  pricingType: zod.string().trim().optional().nullable(),
+  entryFeeAmount: zod.union([zod.string(), zod.number()]).optional().nullable(),
+  minimumPrice: zod.union([zod.string(), zod.number()]).optional().nullable(),
+  maximumPrice: zod.union([zod.string(), zod.number()]).optional().nullable(),
+  pricingDetails: zod.string().trim().max(1000).optional().nullable(),
+  pricingContact: zod.string().trim().max(500).optional().nullable(),
   phone: zod
     .string()
     .trim()
@@ -206,8 +212,19 @@ export async function POST(request: Request) {
       is24x7: formData.get("is24x7") === "true",
       openingTime: formData.get("openingTime")?.toString() || null,
       closingTime: formData.get("closingTime")?.toString() || null,
-      entryFeeType: formData.get("entryFeeType")?.toString() || "Free Entry",
-      entryFeeAmount: formData.get("entryFeeAmount") ? Number(formData.get("entryFeeAmount")) : null,
+      entryFeeType:
+        formData.get("entryFeeType")?.toString() ||
+        formData.get("entryType")?.toString() ||
+        "Free Entry",
+      pricingType: formData.get("pricingType")?.toString() || null,
+      entryFeeAmount:
+        formData.get("entryFeeAmount")?.toString() ??
+        formData.get("admissionFee")?.toString() ??
+        null,
+      minimumPrice: formData.get("minimumPrice")?.toString() ?? null,
+      maximumPrice: formData.get("maximumPrice")?.toString() ?? null,
+      pricingDetails: formData.get("pricingDetails")?.toString() ?? null,
+      pricingContact: formData.get("pricingContact")?.toString() ?? null,
       phone: formData.get("phone")?.toString() || null,
       website: formData.get("website")?.toString() || null,
       officialUrl: formData.get("officialUrl")?.toString() || null,
@@ -245,16 +262,32 @@ export async function POST(request: Request) {
       );
     }
 
-    if (valid.entryFeeType === "Paid Entry" && (!valid.entryFeeAmount || valid.entryFeeAmount <= 0)) {
+    const pricingValidation = validateAndNormalizePricing({
+      entryFeeType: valid.entryFeeType,
+      pricingType: valid.pricingType,
+      entryFeeAmount: valid.entryFeeAmount,
+      minimumPrice: valid.minimumPrice,
+      maximumPrice: valid.maximumPrice,
+      pricingDetails: valid.pricingDetails,
+      pricingContact: valid.pricingContact,
+    });
+
+    if (!pricingValidation.valid) {
+      const formattedErrors: Record<string, string[]> = {};
+      for (const [key, msg] of Object.entries(pricingValidation.errors)) {
+        formattedErrors[key] = [msg];
+      }
       return NextResponse.json(
         {
           success: false,
-          message: "Please enter a valid admission fee amount for Paid Entry.",
-          errors: { entryFeeAmount: ["Fee amount must be greater than 0"] },
+          message: pricingValidation.message,
+          errors: formattedErrors,
         },
         { status: 400 }
       );
     }
+
+    const pricingData = pricingValidation.data;
 
     // 3. Process Required Cover Image
     const rawImage = formData.get("image") as File | null;
@@ -321,6 +354,12 @@ export async function POST(request: Request) {
       officialUrl: valid.officialUrl,
       bestTimeToVisit: valid.bestTimeToVisit,
       guidelines: valid.guidelines,
+      pricingType: pricingData.pricingType,
+      entryFeeAmount: pricingData.entryFeeAmount,
+      minimumPrice: pricingData.minimumPrice,
+      maximumPrice: pricingData.maximumPrice,
+      pricingDetails: pricingData.pricingDetails,
+      pricingContact: pricingData.pricingContact,
     };
 
     // 4. Save to Database via Prisma (status="PENDING" and ownerId=userId)
@@ -337,8 +376,13 @@ export async function POST(request: Request) {
         is24x7: valid.is24x7 || false,
         openingTime: valid.is24x7 ? "Open 24 Hours" : valid.openingTime,
         closingTime: valid.is24x7 ? "Open 24 Hours" : valid.closingTime,
-        entryFeeType: valid.entryFeeType,
-        entryFeeAmount: valid.entryFeeType === "Paid Entry" ? valid.entryFeeAmount : 0,
+        entryFeeType: pricingData.entryFeeType,
+        pricingType: pricingData.pricingType,
+        entryFeeAmount: pricingData.entryFeeAmount,
+        minimumPrice: pricingData.minimumPrice,
+        maximumPrice: pricingData.maximumPrice,
+        pricingDetails: pricingData.pricingDetails,
+        pricingContact: pricingData.pricingContact,
         imageUrl: finalImageUrl,
         additionalImages: additionalImagesUrls.length > 0 ? additionalImagesUrls : undefined,
         activities: parsedActivities,
