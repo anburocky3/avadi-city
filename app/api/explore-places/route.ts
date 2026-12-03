@@ -7,6 +7,12 @@ import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
 import { validateAndNormalizePricing } from "@/features/explore-places/pricing";
+import { matchesPlaceCategory } from "@/features/explore-places/constants/explore-places.data";
+
+const CLASSIFIED_CATEGORY_FILTERS = new Set([
+  "Education & Institutions",
+  "Government & Public Services",
+]);
 
 const createPlaceSchema = zod.object({
   name: zod.string().trim().min(2, "Place Name must be at least 2 characters").max(150),
@@ -138,7 +144,11 @@ export async function GET(request: Request) {
       }
     }
 
-    if (categoryParam && categoryParam !== "All") {
+    if (
+      categoryParam &&
+      categoryParam !== "All" &&
+      !CLASSIFIED_CATEGORY_FILTERS.has(categoryParam)
+    ) {
       whereClause.category = categoryParam;
     }
 
@@ -147,9 +157,14 @@ export async function GET(request: Request) {
       orderBy: { createdAt: "desc" },
     });
 
+    const filteredPlaces =
+      categoryParam && CLASSIFIED_CATEGORY_FILTERS.has(categoryParam)
+        ? places.filter((place) => matchesPlaceCategory(place, categoryParam))
+        : places;
+
     return NextResponse.json({
       success: true,
-      data: places,
+      data: filteredPlaces,
     });
   } catch {
     return NextResponse.json(
