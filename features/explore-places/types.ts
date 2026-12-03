@@ -23,7 +23,12 @@ export interface PlaceDetail {
   openingTime?: string | null;
   closingTime?: string | null;
   entryFeeType?: string | null;
+  pricingType?: string | null;
   entryFeeAmount?: number | null;
+  minimumPrice?: number | null;
+  maximumPrice?: number | null;
+  pricingDetails?: string | null;
+  pricingContact?: string | null;
   activities?: string[] | null;
   visitorTypes?: string[] | null;
   facilities?: string[] | null;
@@ -50,7 +55,12 @@ export interface Place {
   phone?: string;
   activities?: string[];
   entryFeeType?: string;
+  pricingType?: string;
   entryFeeAmount?: number;
+  minimumPrice?: number;
+  maximumPrice?: number;
+  pricingDetails?: string;
+  pricingContact?: string;
   facilities?: string[];
   guidelines?: string;
   website?: string;

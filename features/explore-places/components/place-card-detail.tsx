@@ -27,6 +27,7 @@ import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
 import { timeAgo } from "@/utils/helper";
 import { PlaceDetail, PlaceReviewItem, PlaceReviewStats } from "../types";
+import { resolvePlacePricing } from "../pricing";
 
 interface PlaceCardDetailsClientProps {
   place: PlaceDetail;
@@ -60,6 +61,8 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
       "https://images.unsplash.com/photo-1502082553048-f009c37129b9?w=800&auto=format&fit=crop&q=70",
   );
   const [isImageLoading, setIsImageLoading] = useState(true);
+
+  const placePricing = useMemo(() => resolvePlacePricing(place), [place]);
 
   // Reviews state
   const [reviewStats, setReviewStats] = useState<PlaceReviewStats>(
@@ -305,18 +308,16 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
             )}
           </div>
 
-          <div className="absolute top-4 right-4 flex flex-wrap items-center gap-2">
-            {place.entryFeeType && (
+          <div className="absolute top-4 right-4 flex flex-wrap items-center justify-end gap-2 max-w-[75%]">
+            {(place.entryFeeType || place.pricingType) && (
               <span
                 className={`px-3 py-1.5 rounded-full text-xs font-black shadow-lg backdrop-blur-md ${
-                  place.entryFeeType === "Free Entry"
+                  placePricing.isFree
                     ? "bg-emerald-600 text-white"
                     : "bg-amber-500 text-slate-950"
                 }`}
               >
-                {place.entryFeeType === "Free Entry"
-                  ? "Free Entry"
-                  : `₹${place.entryFeeAmount || 0} Entry Fee`}
+                {placePricing.label}
               </span>
             )}
 
@@ -488,12 +489,18 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
               <span>Entry Fee</span>
             </span>
             <p className="text-xs font-black text-slate-900 dark:text-white">
-              {place.entryFeeType === "Free Entry"
-                ? "Free Entry (No Ticket Required)"
-                : place.entryFeeAmount
-                  ? `₹${place.entryFeeAmount} per person`
-                  : place.entryFeeType || "Free Entry"}
+              {placePricing.label}
             </p>
+            {placePricing.details && (
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line pt-1">
+                {placePricing.details}
+              </p>
+            )}
+            {placePricing.contact && (
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line pt-1">
+                Contact: {placePricing.contact}
+              </p>
+            )}
           </div>
         </div>
       </div>

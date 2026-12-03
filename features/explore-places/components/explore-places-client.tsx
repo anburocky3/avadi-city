@@ -46,6 +46,7 @@ import {
   placeCategories,
   RATING_INTERPRETATIONS,
 } from "../constants/explore-places.data";
+import { resolvePlacePricing } from "../pricing";
 
 export interface ExploreClientProps {
   initialPlaces: Place[];
@@ -481,6 +482,7 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
               const wardNum = place.ward || ((numericId * 4) % 20) + 1;
               const placeStats = reviewStatsMap[String(place.id)];
               const hasReviews = placeStats && placeStats.reviewCount > 0;
+              const placePricing = resolvePlacePricing(place);
 
               return (
                 <Card
@@ -521,18 +523,16 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                     </div>
 
                     {/* Entry Fee Badge and/or Real Review Rating (Top-Right) */}
-                    <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                      {place.entryFeeType && (
+                    <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-1.5 max-w-[72%]">
+                      {(place.entryFeeType || place.pricingType) && (
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-black shadow-md backdrop-blur-md ${
-                            place.entryFeeType === "Free Entry"
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-black shadow-md backdrop-blur-md max-w-full truncate ${
+                            placePricing.isFree
                               ? "bg-emerald-600 text-white"
                               : "bg-amber-500 text-slate-950"
                           }`}
                         >
-                          {place.entryFeeType === "Free Entry"
-                            ? "Free Entry"
-                            : `₹${place.entryFeeAmount || 0}`}
+                          {placePricing.label}
                         </span>
                       )}
 
@@ -547,7 +547,7 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                             ({placeStats.reviewCount})
                           </span>
                         </span>
-                      ) : !place.entryFeeType ? (
+                      ) : !place.entryFeeType && !place.pricingType ? (
                         <span className="bg-slate-900/80 backdrop-blur-md text-slate-200 px-2.5 py-1 rounded-full text-[10px] font-bold shadow-md">
                           No reviews yet
                         </span>
@@ -726,19 +726,21 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                   24/7 Open
                 </div>
               )}
-              {selectedPlace.entryFeeType && (
-                <div
-                  className={`absolute top-3 right-3 text-xs font-black px-3 py-1 rounded-full shadow-lg ${
-                    selectedPlace.entryFeeType === "Free Entry"
-                      ? "bg-emerald-600 text-white"
-                      : "bg-amber-500 text-slate-950"
-                  }`}
-                >
-                  {selectedPlace.entryFeeType === "Free Entry"
-                    ? "Free Entry"
-                    : `₹${selectedPlace.entryFeeAmount || 0} Entry Fee`}
-                </div>
-              )}
+              {(selectedPlace.entryFeeType || selectedPlace.pricingType) &&
+                (() => {
+                  const modalPricing = resolvePlacePricing(selectedPlace);
+                  return (
+                    <div
+                      className={`absolute top-3 right-3 text-xs font-black px-3 py-1 rounded-full shadow-lg max-w-[75%] truncate ${
+                        modalPricing.isFree
+                          ? "bg-emerald-600 text-white"
+                          : "bg-amber-500 text-slate-950"
+                      }`}
+                    >
+                      {modalPricing.label}
+                    </div>
+                  );
+                })()}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -779,6 +781,28 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
               {selectedPlace.description}
             </p>
+
+            {(() => {
+              const modalPricing = resolvePlacePricing(selectedPlace);
+              if (!modalPricing.details && !modalPricing.contact) return null;
+              return (
+                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 space-y-1 text-xs">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+                    {modalPricing.label}
+                  </span>
+                  {modalPricing.details && (
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                      {modalPricing.details}
+                    </p>
+                  )}
+                  {modalPricing.contact && (
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                      Contact: {modalPricing.contact}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Activities Section in Modal */}
             {selectedPlace.activities &&

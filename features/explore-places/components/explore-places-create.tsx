@@ -33,6 +33,12 @@ import {
   StreetItem,
   AVADI_WARD_COORDINATES,
 } from "@/lib/wards";
+import {
+  PAID_PRICING_OPTIONS,
+  PaidPricingType,
+  resolvePlacePricing,
+  validateAndNormalizePricing,
+} from "../pricing";
 import "leaflet/dist/leaflet.css";
 
 // Dynamically import MapLocationPicker to prevent SSR issues with Leaflet
@@ -348,7 +354,17 @@ export default function PlaceCreateClient() {
       else if (fieldKey === "streetArea") target = streetInputRef.current;
       else if (fieldKey === "address") target = addressRef.current;
       else if (fieldKey === "hours") target = hoursRef.current;
-      else if (fieldKey === "entryFee") target = feeRef.current;
+      else if (
+        fieldKey === "entryFee" ||
+        fieldKey === "pricingType" ||
+        fieldKey === "entryFeeAmount" ||
+        fieldKey === "minimumPrice" ||
+        fieldKey === "maximumPrice" ||
+        fieldKey === "pricingDetails" ||
+        fieldKey === "pricingContact"
+      ) {
+        target = feeRef.current;
+      }
       else if (fieldKey === "coverImage") target = coverImageRef.current;
 
       if (target) {
@@ -392,7 +408,52 @@ export default function PlaceCreateClient() {
   const [entryFeeType, setEntryFeeType] = useState<"Free Entry" | "Paid Entry">(
     "Free Entry",
   );
+  const [pricingType, setPricingType] = useState<PaidPricingType | null>(null);
   const [entryFeeAmount, setEntryFeeAmount] = useState<string>("");
+  const [minimumPrice, setMinimumPrice] = useState<string>("");
+  const [maximumPrice, setMaximumPrice] = useState<string>("");
+  const [pricingDetails, setPricingDetails] = useState<string>("");
+  const [pricingContact, setPricingContact] = useState<string>("");
+
+  const clearPricingFieldErrors = () => {
+    setFieldErrors((prev) => ({
+      ...prev,
+      pricingType: "",
+      entryFeeAmount: "",
+      minimumPrice: "",
+      maximumPrice: "",
+      pricingDetails: "",
+      pricingContact: "",
+    }));
+  };
+
+  const handleSelectFreeEntry = () => {
+    setEntryFeeType("Free Entry");
+    setPricingType(null);
+    setEntryFeeAmount("");
+    setMinimumPrice("");
+    setMaximumPrice("");
+    setPricingDetails("");
+    setPricingContact("");
+    clearPricingFieldErrors();
+  };
+
+  const handleSelectPaidEntry = () => {
+    setEntryFeeType("Paid Entry");
+    clearPricingFieldErrors();
+  };
+
+  const handleSelectPaidPricingType = (nextType: PaidPricingType) => {
+    setPricingType(nextType);
+    if (nextType !== "FIXED") setEntryFeeAmount("");
+    if (nextType !== "VARIABLE") {
+      setMinimumPrice("");
+      setMaximumPrice("");
+      setPricingDetails("");
+    }
+    if (nextType !== "CONTACT_FOR_PRICING") setPricingContact("");
+    clearPricingFieldErrors();
+  };
 
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
@@ -707,12 +768,17 @@ export default function PlaceCreateClient() {
       if (!closingTime) errors.closingTime = "Closing Time is required.";
     }
 
-    if (entryFeeType === "Paid Entry") {
-      const numVal = parseFloat(entryFeeAmount);
-      if (isNaN(numVal) || numVal <= 0) {
-        errors.entryFeeAmount =
-          "Please enter a valid admission fee amount (greater than 0).";
-      }
+    const pricingCheck = validateAndNormalizePricing({
+      entryFeeType,
+      pricingType,
+      entryFeeAmount,
+      minimumPrice,
+      maximumPrice,
+      pricingDetails,
+      pricingContact,
+    });
+    if (!pricingCheck.valid) {
+      Object.assign(errors, pricingCheck.errors);
     }
 
     if (phone.trim()) {
@@ -823,8 +889,28 @@ export default function PlaceCreateClient() {
       }
 
       formData.append("entryFeeType", entryFeeType);
-      if (entryFeeType === "Paid Entry" && entryFeeAmount) {
-        formData.append("entryFeeAmount", entryFeeAmount);
+      if (entryFeeType === "Free Entry") {
+        formData.append("pricingType", "FREE");
+      } else if (pricingType) {
+        formData.append("pricingType", pricingType);
+        if (pricingType === "FIXED" && entryFeeAmount.trim()) {
+          formData.append("entryFeeAmount", entryFeeAmount.trim());
+        } else if (pricingType === "VARIABLE") {
+          if (minimumPrice.trim()) {
+            formData.append("minimumPrice", minimumPrice.trim());
+          }
+          if (maximumPrice.trim()) {
+            formData.append("maximumPrice", maximumPrice.trim());
+          }
+          if (pricingDetails.trim()) {
+            formData.append("pricingDetails", pricingDetails.trim());
+          }
+        } else if (
+          pricingType === "CONTACT_FOR_PRICING" &&
+          pricingContact.trim()
+        ) {
+          formData.append("pricingContact", pricingContact.trim());
+        }
       }
 
       if (phone.trim()) formData.append("phone", phone.trim());
@@ -893,12 +979,21 @@ export default function PlaceCreateClient() {
     description.trim().length >= 10,
   );
 
+  const pricingReady = validateAndNormalizePricing({
+    entryFeeType,
+    pricingType,
+    entryFeeAmount,
+    minimumPrice,
+    maximumPrice,
+    pricingDetails,
+    pricingContact,
+  }).valid;
+
   const isStep2Ready = Boolean(
     (streetArea || streetQuery).trim() &&
     address.trim().length >= 3 &&
     (isOpen24Hours || (openingTime && closingTime)) &&
-    (entryFeeType === "Free Entry" ||
-      (entryFeeType === "Paid Entry" && parseFloat(entryFeeAmount) > 0)),
+    pricingReady,
   );
 
   const isStep3Ready = Boolean(coverImageFile && termsAccepted);
@@ -1437,13 +1532,7 @@ export default function PlaceCreateClient() {
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => {
-                      setEntryFeeType("Free Entry");
-                      setEntryFeeAmount("");
-                      if (fieldErrors.entryFeeAmount) {
-                        setFieldErrors((p) => ({ ...p, entryFeeAmount: "" }));
-                      }
-                    }}
+                    onClick={handleSelectFreeEntry}
                     className={`p-3.5 rounded-2xl border text-xs sm:text-sm font-bold transition flex items-center justify-center space-x-2 cursor-pointer ${
                       entryFeeType === "Free Entry"
                         ? "bg-primary/10 border-primary text-slate-900 dark:text-white ring-1 ring-primary/40 shadow-xs"
@@ -1455,7 +1544,7 @@ export default function PlaceCreateClient() {
 
                   <button
                     type="button"
-                    onClick={() => setEntryFeeType("Paid Entry")}
+                    onClick={handleSelectPaidEntry}
                     className={`p-3.5 rounded-2xl border text-xs sm:text-sm font-bold transition flex items-center justify-center space-x-2 cursor-pointer ${
                       entryFeeType === "Paid Entry"
                         ? "bg-primary/10 border-primary text-slate-900 dark:text-white ring-1 ring-primary/40 shadow-xs"
@@ -1467,45 +1556,281 @@ export default function PlaceCreateClient() {
                 </div>
 
                 {entryFeeType === "Paid Entry" && (
-                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-2 animate-in fade-in">
-                    <label
-                      htmlFor="entry-fee-amount-input"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-200"
-                    >
-                      Admission Fee (₹) <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <IndianRupee
-                        size={16}
-                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                      />
-                      <input
-                        id="entry-fee-amount-input"
-                        type="number"
-                        min="1"
-                        step="1"
-                        value={entryFeeAmount}
-                        onChange={(e) => {
-                          setEntryFeeAmount(e.target.value);
-                          if (fieldErrors.entryFeeAmount) {
-                            setFieldErrors((p) => ({
-                              ...p,
-                              entryFeeAmount: "",
-                            }));
-                          }
-                        }}
-                        placeholder="e.g. 20 (Adult ticket / Entry ticket)"
-                        className={`w-full pl-10 pr-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
-                          fieldErrors.entryFeeAmount
-                            ? "border-rose-400 focus:ring-rose-400"
-                            : "border-slate-200 dark:border-slate-800"
-                        }`}
-                      />
+                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-4 animate-in fade-in">
+                    <div className="space-y-2.5">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                        How much is the entry charge?{" "}
+                        <span className="text-rose-500">*</span>
+                      </label>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-3">
+                        {PAID_PRICING_OPTIONS.map((option) => {
+                          const isSelected = pricingType === option.value;
+                          return (
+                            <button
+                              key={option.value}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() =>
+                                handleSelectPaidPricingType(option.value)
+                              }
+                              className={`text-left p-3.5 rounded-2xl border transition cursor-pointer flex flex-col justify-between gap-2 ${
+                                isSelected
+                                  ? "bg-primary/10 border-primary text-slate-900 dark:text-white ring-1 ring-primary/40 shadow-xs"
+                                  : "bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs sm:text-sm font-bold leading-snug">
+                                  {option.title}
+                                </span>
+                                <span
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 transition ${
+                                    isSelected
+                                      ? "bg-primary border-primary text-white"
+                                      : "border-slate-300 dark:border-slate-700"
+                                  }`}
+                                >
+                                  {isSelected && <Check size={10} strokeWidth={3} />}
+                                </span>
+                              </div>
+                              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 font-medium">
+                                {option.description}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {fieldErrors.pricingType && (
+                        <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                          <AlertCircle size={13} /> {fieldErrors.pricingType}
+                        </p>
+                      )}
                     </div>
-                    {fieldErrors.entryFeeAmount && (
-                      <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
-                        <AlertCircle size={13} /> {fieldErrors.entryFeeAmount}
-                      </p>
+
+                    {pricingType === "FIXED" && (
+                      <div className="space-y-2 pt-1 animate-in fade-in">
+                        <label
+                          htmlFor="entry-fee-amount-input"
+                          className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                        >
+                          Admission Fee (₹){" "}
+                          <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <IndianRupee
+                            size={16}
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                          />
+                          <input
+                            id="entry-fee-amount-input"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={entryFeeAmount}
+                            onChange={(e) => {
+                              setEntryFeeAmount(e.target.value);
+                              if (fieldErrors.entryFeeAmount) {
+                                setFieldErrors((p) => ({
+                                  ...p,
+                                  entryFeeAmount: "",
+                                }));
+                              }
+                            }}
+                            placeholder="e.g. 20 (Adult ticket / Entry ticket)"
+                            className={`w-full pl-10 pr-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
+                              fieldErrors.entryFeeAmount
+                                ? "border-rose-400 focus:ring-rose-400"
+                                : "border-slate-200 dark:border-slate-800"
+                            }`}
+                          />
+                        </div>
+                        {fieldErrors.entryFeeAmount && (
+                          <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                            <AlertCircle size={13} />{" "}
+                            {fieldErrors.entryFeeAmount}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {pricingType === "VARIABLE" && (
+                      <div className="space-y-3 pt-1 animate-in fade-in">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="entry-fee-min-input"
+                              className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                            >
+                              Minimum Price (₹){" "}
+                              <span className="text-rose-500">*</span>
+                            </label>
+                            <div className="relative">
+                              <IndianRupee
+                                size={16}
+                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                              />
+                              <input
+                                id="entry-fee-min-input"
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={minimumPrice}
+                                onChange={(e) => {
+                                  setMinimumPrice(e.target.value);
+                                  if (
+                                    fieldErrors.minimumPrice ||
+                                    fieldErrors.maximumPrice
+                                  ) {
+                                    setFieldErrors((p) => ({
+                                      ...p,
+                                      minimumPrice: "",
+                                      maximumPrice: "",
+                                    }));
+                                  }
+                                }}
+                                placeholder="e.g. 50"
+                                className={`w-full pl-10 pr-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
+                                  fieldErrors.minimumPrice
+                                    ? "border-rose-400 focus:ring-rose-400"
+                                    : "border-slate-200 dark:border-slate-800"
+                                }`}
+                              />
+                            </div>
+                            {fieldErrors.minimumPrice && (
+                              <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                                <AlertCircle size={13} />{" "}
+                                {fieldErrors.minimumPrice}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label
+                              htmlFor="entry-fee-max-input"
+                              className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                            >
+                              Maximum Price (₹){" "}
+                              <span className="text-rose-500">*</span>
+                            </label>
+                            <div className="relative">
+                              <IndianRupee
+                                size={16}
+                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                              />
+                              <input
+                                id="entry-fee-max-input"
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={maximumPrice}
+                                onChange={(e) => {
+                                  setMaximumPrice(e.target.value);
+                                  if (fieldErrors.maximumPrice) {
+                                    setFieldErrors((p) => ({
+                                      ...p,
+                                      maximumPrice: "",
+                                    }));
+                                  }
+                                }}
+                                placeholder="e.g. 200"
+                                className={`w-full pl-10 pr-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
+                                  fieldErrors.maximumPrice
+                                    ? "border-rose-400 focus:ring-rose-400"
+                                    : "border-slate-200 dark:border-slate-800"
+                                }`}
+                              />
+                            </div>
+                            {fieldErrors.maximumPrice && (
+                              <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                                <AlertCircle size={13} />{" "}
+                                {fieldErrors.maximumPrice}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="entry-fee-details-input"
+                            className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                          >
+                            Additional Pricing Details{" "}
+                            <span className="text-slate-400 font-medium">
+                              (Optional)
+                            </span>
+                          </label>
+                          <textarea
+                            id="entry-fee-details-input"
+                            rows={3}
+                            maxLength={1000}
+                            value={pricingDetails}
+                            onChange={(e) => {
+                              setPricingDetails(e.target.value);
+                              if (fieldErrors.pricingDetails) {
+                                setFieldErrors((p) => ({
+                                  ...p,
+                                  pricingDetails: "",
+                                }));
+                              }
+                            }}
+                            placeholder="Explain different rates such as adult tickets, children's tickets, senior citizen rates, or special categories..."
+                            className={`w-full px-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
+                              fieldErrors.pricingDetails
+                                ? "border-rose-400 focus:ring-rose-400"
+                                : "border-slate-200 dark:border-slate-800"
+                            }`}
+                          />
+                          {fieldErrors.pricingDetails && (
+                            <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                              <AlertCircle size={13} />{" "}
+                              {fieldErrors.pricingDetails}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {pricingType === "CONTACT_FOR_PRICING" && (
+                      <div className="space-y-1.5 pt-1 animate-in fade-in">
+                        <label
+                          htmlFor="entry-fee-contact-input"
+                          className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                        >
+                          Contact Details{" "}
+                          <span className="text-slate-400 font-medium">
+                            (Optional)
+                          </span>
+                        </label>
+                        <textarea
+                          id="entry-fee-contact-input"
+                          rows={2}
+                          maxLength={500}
+                          value={pricingContact}
+                          onChange={(e) => {
+                            setPricingContact(e.target.value);
+                            if (fieldErrors.pricingContact) {
+                              setFieldErrors((p) => ({
+                                ...p,
+                                pricingContact: "",
+                              }));
+                            }
+                          }}
+                          placeholder="Enter a phone number, website, or additional pricing information (e.g. Call +91 98765 43210 or check at ticket counter)"
+                          className={`w-full px-4 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
+                            fieldErrors.pricingContact
+                              ? "border-rose-400 focus:ring-rose-400"
+                              : "border-slate-200 dark:border-slate-800"
+                          }`}
+                        />
+                        {fieldErrors.pricingContact && (
+                          <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
+                            <AlertCircle size={13} />{" "}
+                            {fieldErrors.pricingContact}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -2041,11 +2366,40 @@ export default function PlaceCreateClient() {
                     <span className="text-slate-400 text-[11px] block">
                       Entry Fee:
                     </span>
-                    <p className="font-bold text-slate-800 dark:text-slate-200">
-                      {entryFeeType === "Free Entry"
-                        ? "Free Entry"
-                        : `₹${entryFeeAmount || 0}`}
-                    </p>
+                    {(() => {
+                      const summaryPricing = resolvePlacePricing({
+                        entryFeeType,
+                        pricingType,
+                        entryFeeAmount: entryFeeAmount
+                          ? Number(entryFeeAmount)
+                          : null,
+                        minimumPrice: minimumPrice
+                          ? Number(minimumPrice)
+                          : null,
+                        maximumPrice: maximumPrice
+                          ? Number(maximumPrice)
+                          : null,
+                        pricingDetails,
+                        pricingContact,
+                      });
+                      return (
+                        <div className="space-y-0.5">
+                          <p className="font-bold text-slate-800 dark:text-slate-200">
+                            {summaryPricing.label}
+                          </p>
+                          {summaryPricing.details && (
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-line">
+                              {summaryPricing.details}
+                            </p>
+                          )}
+                          {summaryPricing.contact && (
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-line">
+                              Contact: {summaryPricing.contact}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {selectedActivities.length > 0 && (
