@@ -1,5 +1,6 @@
+"use client";
+
 import { format12Hour, getChennaiClockTime } from "@/utils/helper";
-import { useState } from "react";
 
 type AnalogClockProps = {
   clockTime: Date;

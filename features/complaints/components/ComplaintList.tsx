@@ -12,7 +12,8 @@ import {
   UserRound,
 } from "lucide-react";
 import { Badge, Modal, EmptyState } from "@/components/shared-components";
-import { Complaint, useWard } from "@/context/wardContext";
+import { Complaint } from "@/context/wardContext";
+import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import { useRouter } from "next/navigation";
 import { reverseGeocodeAvadi } from "@/lib/wards";
 
@@ -24,7 +25,12 @@ export default function ComplaintList({
   emptyMessage: string;
 }) {
   const router = useRouter();
-  const { upvoteComplaint } = useWard();
+  const {
+    upvoteComplaint,
+    isLoadingComplaints,
+    isComplaintsError,
+    refreshComplaints,
+  } = useComplaints();
   const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(
     null,
   );
@@ -123,6 +129,32 @@ export default function ComplaintList({
       ),
     );
   };
+
+  if (isLoadingComplaints && uniqueComplaints.length === 0) {
+    return (
+      <div className="p-8 text-center text-xs font-bold text-slate-400">
+        Loading complaints...
+      </div>
+    );
+  }
+
+  if (isComplaintsError && uniqueComplaints.length === 0) {
+    return (
+      <EmptyState
+        icon={AlertTriangle}
+        title="Unable to Load Complaints"
+        description="There was a temporary problem loading complaints from the database. Please try again."
+        actionText="Retry"
+        onAction={() => {
+          if (refreshComplaints) {
+            void refreshComplaints();
+          } else {
+            window.location.reload();
+          }
+        }}
+      />
+    );
+  }
 
   if (uniqueComplaints.length === 0) {
     return (

@@ -1,10 +1,12 @@
 "use client";
 
 import { Complaint, useWard } from "@/context/wardContext";
+import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import ComplaintList from "@/features/complaints/components/ComplaintList";
 
 export default function MyComplaintsClient() {
-  const { userProfile, complaints } = useWard();
+  const { userProfile } = useWard();
+  const { complaints } = useComplaints();
 
   // Filter for my complaints
   const myComplaints = (complaints as Complaint[]).filter(

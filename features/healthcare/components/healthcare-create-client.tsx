@@ -29,14 +29,16 @@ import {
 
 import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
 import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
 import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
-import "leaflet/dist/leaflet.css";
 
 // Dynamically import MapLocationPicker to avoid SSR issues with Leaflet
 const MapLocationPicker = dynamic(
@@ -407,7 +409,10 @@ export default function HealthCareCreateListing() {
   const [alternatePhone, setAlternatePhone] = useState("");
   const [email, setEmail] = useState("");
   const [streetArea, setStreetArea] = useState("");
-  const [ward, setWard] = useState<number>(activeWard?.id || 14);
+  const [ward, setWard] = useState<number | null>(activeWard?.id || null);
+  const [wardVerified, setWardVerified] = useState<boolean>(
+    Boolean(activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48),
+  );
   const [latitude, setLatitude] = useState<number>(13.1169);
   const [longitude, setLongitude] = useState<number>(80.0972);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -452,22 +457,36 @@ export default function HealthCareCreateListing() {
 
   const [termsAccepted, setTermsAccepted] = useState(false);
 
+  const hasUserSelectedLocationRef = useRef(false);
+
   // Submission & Validation UI States
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Sync ward if activeWard updates
+  // Sync ward if activeWard updates before the user has chosen a location
   useEffect(() => {
-    if (activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48) {
-      setWard((current) => (current === 14 ? activeWard.id : current));
+    if (
+      !hasUserSelectedLocationRef.current &&
+      activeWard?.id &&
+      activeWard.id >= 1 &&
+      activeWard.id <= 48
+    ) {
+      setWard((current) =>
+        current === null || current === 14 ? activeWard.id : current,
+      );
+      setWardVerified(true);
       const coords = AVADI_WARD_COORDINATES[activeWard.id];
-      if (coords && latitude === 13.1169 && longitude === 80.0972) {
-        setLatitude(coords.lat);
-        setLongitude(coords.lng);
+      if (coords) {
+        setLatitude((currentLat) =>
+          currentLat === 13.1169 ? coords.lat : currentLat,
+        );
+        setLongitude((currentLng) =>
+          currentLng === 80.0972 ? coords.lng : currentLng,
+        );
       }
     }
-  }, [activeWard?.id, latitude, longitude]);
+  }, [activeWard?.id]);
 
   // Clean up object URLs and in-flight coordinate lookups on unmount
   useEffect(() => {
@@ -576,7 +595,7 @@ export default function HealthCareCreateListing() {
   const handleStreetSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const q = e.target.value;
     setStreetQuery(q);
-    setStreetArea(q);
+    setStreetArea(stripWardSuffix(q));
     setSelectedStreetItem(null);
     coordAbortRef.current?.abort();
     setIsResolvingCoords(false);
@@ -585,26 +604,27 @@ export default function HealthCareCreateListing() {
       setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
     }
 
-    if (!q.trim() || q.trim().length < 2) {
+    if (handleCoordAutoInputChange(q)) {
       setStreetResults([]);
       return;
     }
 
-    if (parseCoordinateInput(q).kind !== "none") {
+    const filterTerm = stripWardSuffix(q);
+    if (!filterTerm.trim() || filterTerm.trim().length < 2) {
       setStreetResults([]);
       return;
     }
 
     const matches = ALL_AVADI_STREETS.filter((item) =>
-      item.streetName.toLowerCase().includes(q.toLowerCase().trim()),
+      item.streetName.toLowerCase().includes(filterTerm.toLowerCase().trim()),
     );
 
     setStreetResults(matches.slice(0, 15));
   };
 
   // Resolve pasted or typed lat/lng coordinates inside the Area / Street input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(streetQuery);
+  const handleCoordinateSearch = async (rawInput: string = streetQuery) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -625,6 +645,7 @@ export default function HealthCareCreateListing() {
     coordAbortRef.current = controller;
     const requestId = ++coordRequestIdRef.current;
 
+    hasUserSelectedLocationRef.current = true;
     setIsResolvingCoords(true);
     setStreetResults([]);
     setMapError(null);
@@ -641,10 +662,18 @@ export default function HealthCareCreateListing() {
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
-      setStreetQuery(resolved.locationName);
+      setStreetQuery(resolved.displayLocation);
       setStreetArea(resolved.locationName);
       setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
       setSelectedStreetItem(resolved.streetRecord);
+      if (!resolved.wardVerified) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          streetArea:
+            "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        }));
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -656,13 +685,25 @@ export default function HealthCareCreateListing() {
     }
   };
 
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
   const handleSelectStreetItem = (item: StreetItem) => {
+    hasUserSelectedLocationRef.current = true;
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsResolvingCoords(false);
     setSelectedStreetItem(item);
-    setStreetQuery(item.streetName);
+    setStreetQuery(formatLocationWithWard(item.streetName, item.wardNo, true));
     setStreetArea(item.streetName);
     setStreetResults([]);
     // Ward is derived internally from authoritative Avadi data
     setWard(item.wardNo);
+    setWardVerified(true);
 
     // Update map to selected ward coordinates
     const coords = AVADI_WARD_COORDINATES[item.wardNo] || {
@@ -675,6 +716,48 @@ export default function HealthCareCreateListing() {
 
     if (fieldErrors.streetArea) {
       setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+    }
+  };
+
+  // Resolve street/area name & ward whenever marker is dragged, clicked, or set via GPS
+  const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    hasUserSelectedLocationRef.current = true;
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.displayLocation);
+      setStreetArea(resolved.locationName);
+      setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      setSelectedStreetItem(resolved.streetRecord);
+      setFieldErrors((prev) => ({
+        ...prev,
+        streetArea: resolved.wardVerified
+          ? ""
+          : "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+      }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
     }
   };
 
@@ -715,6 +798,10 @@ export default function HealthCareCreateListing() {
 
     if (!streetArea.trim()) {
       errors.streetArea = "Area / Street from Avadi is required.";
+      errorKeys.push("streetArea");
+    } else if (!wardVerified || !ward || ward < 1 || ward > 48) {
+      errors.streetArea =
+        "Ward Unverified — please select a verified Avadi street or adjust the map pin to match a known ward.";
       errorKeys.push("streetArea");
     }
 
@@ -896,7 +983,7 @@ export default function HealthCareCreateListing() {
         .join(", ");
       formData.append("address", fullAddress);
       formData.append("areaLandmark", streetArea.trim());
-      formData.append("ward", ward.toString());
+      formData.append("ward", (ward || "").toString());
 
       if (latitude) formData.append("latitude", latitude.toString());
       if (longitude) formData.append("longitude", longitude.toString());
@@ -1495,12 +1582,15 @@ export default function HealthCareCreateListing() {
                       id="street-search-input"
                       type="text"
                       value={streetQuery}
+                      onPaste={markStreetPasted}
+                      onBlur={() => handleCoordAutoInputBlur(streetQuery)}
                       onChange={handleStreetSearchChange}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
                           e.stopPropagation();
-                          void handleCoordinateSearch();
+                          cancelPendingCoordSearch();
+                          void handleCoordinateSearch(e.currentTarget.value);
                         }
                       }}
                       placeholder="Search Avadi street, area, or paste coordinates (e.g. 13.1147, 80.1010)..."
@@ -1513,7 +1603,10 @@ export default function HealthCareCreateListing() {
                     />
                     <button
                       type="button"
-                      onClick={() => void handleCoordinateSearch()}
+                      onClick={() => {
+                        cancelPendingCoordSearch();
+                        void handleCoordinateSearch();
+                      }}
                       aria-label="Search area or coordinates"
                       className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 transition cursor-pointer"
                     >
@@ -1574,11 +1667,16 @@ export default function HealthCareCreateListing() {
                     defaultLat={latitude}
                     defaultLng={longitude}
                     onLocationSelect={(lat, lng) => {
+                      hasUserSelectedLocationRef.current = true;
                       setLatitude(lat);
                       setLongitude(lng);
                       setMapError(null);
+                      setStreetResults([]);
+                      if (fieldErrors.streetArea) {
+                        setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+                      }
                     }}
-                    onReverseGeocode={() => {}}
+                    onReverseGeocode={handleMapReverseGeocode}
                     onError={(msg) => setMapError(msg)}
                   />
 
@@ -1594,6 +1692,15 @@ export default function HealthCareCreateListing() {
                       <span className="font-bold text-slate-700 dark:text-slate-300">
                         {latitude.toFixed(5)}, {longitude.toFixed(5)}
                       </span>
+                      {wardVerified && ward ? (
+                        <span className="ml-2 font-bold text-rose-600 dark:text-rose-400">
+                          (Ward {ward})
+                        </span>
+                      ) : (
+                        <span className="ml-2 font-bold text-amber-600 dark:text-amber-400">
+                          (Ward Unverified)
+                        </span>
+                      )}
                     </p>
                   )}
                 </div>

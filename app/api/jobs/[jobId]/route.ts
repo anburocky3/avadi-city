@@ -30,6 +30,20 @@ export async function GET(
       );
     }
 
+    if (job.status !== "APPROVED") {
+      const cookieStore = await cookies();
+      const token = cookieStore.get("avadi_session")?.value;
+      const session = token ? await verifyAuthToken(token) : null;
+      const isOwner = Boolean(session?.userId && session.userId === job.ownerId);
+      const isAdmin = await isUserAdmin(session);
+      if (!isOwner && !isAdmin) {
+        return NextResponse.json(
+          { success: false, message: "Job vacancy not found." },
+          { status: 404 }
+        );
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: {

@@ -27,7 +27,9 @@ export interface FoodSpotLike {
 /**
  * Parses time strings like "9:00 AM", "10:30 PM", "6 PM", "2 AM" or 24h "09:00", "22:30" into minutes from midnight (0 to 1439).
  */
-export function parseTimeToMinutes(timeStr: string): number | null {
+export function parseTimeToMinutes(
+  timeStr: string | null | undefined,
+): number | null {
   if (!timeStr) return null;
   const clean = timeStr.trim().toLowerCase();
 

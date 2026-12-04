@@ -1,7 +1,7 @@
 import React, { Suspense } from "react";
 import { Metadata } from "next";
 import { SkeletonLoader } from "@/components/shared-components";
-import { getRentalListings } from "@/features/rentals/services/rental.service";
+import { getRentalListingsPageData } from "@/features/rentals/services/rental.service";
 import { parsePropertySlug } from "@/lib/rental-slugs";
 import { RentalsClient } from "@/features/rentals/components/rental-client";
 
@@ -14,7 +14,7 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const { propertyId } = parsePropertySlug(slug);
-  const rentals = await getRentalListings();
+  const { rentals } = await getRentalListingsPageData();
   const property = rentals.find((r) => r.id === propertyId);
 
   if (!property) {
@@ -56,7 +56,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function RentalsSlugPage({ params }: Props) {
   const { slug } = await params;
   const { propertyId } = parsePropertySlug(slug);
-  const rentals = await getRentalListings();
+  const { rentals, hasLoadError } = await getRentalListingsPageData();
 
   return (
     <Suspense
@@ -67,7 +67,11 @@ export default async function RentalsSlugPage({ params }: Props) {
         </div>
       }
     >
-      <RentalsClient initialRentals={rentals} initialPropertyId={propertyId} />
+      <RentalsClient
+        initialRentals={rentals}
+        initialPropertyId={propertyId}
+        hasLoadError={hasLoadError}
+      />
     </Suspense>
   );
 }

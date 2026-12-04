@@ -27,8 +27,8 @@ import { useRouter } from "next/navigation";
 
 // Context & Component imports matching your project structure
 import { useWard, APP_VERSION } from "@/context/wardContext";
+import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import { Card, Modal } from "@/components/shared-components";
-import imageCompression from "browser-image-compression";
 import volunteerService from "@/services/volunteerService";
 import { Volunteer } from "@/types/volunteer";
 import toast from "@/utils/toast";
@@ -38,10 +38,9 @@ export const Profile: React.FC = () => {
   const {
     authUser,
     activeWard,
-    volunteers = [],
-    complaints = [],
     updateProfile,
   } = useWard();
+  const { complaints = [] } = useComplaints();
 
   const [mounted, setMounted] = useState(false);
   const { setTheme, resolvedTheme } = useTheme();
@@ -139,13 +138,24 @@ export const Profile: React.FC = () => {
 
   useEffect(() => setMounted(true), []);
 
-  // Compress image before setting preview & state
+  useEffect(() => {
+    return () => {
+      if (previewUrl && previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  // Compress image lazily before setting preview & state
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setIsCompressing(true);
     try {
+      const { default: imageCompression } = await import(
+        "browser-image-compression"
+      );
       const options = {
         maxSizeMB: 0.25, // Keep under 250KB
         maxWidthOrHeight: 400,
@@ -155,7 +165,12 @@ export const Profile: React.FC = () => {
 
       const compressedFile = await imageCompression(file, options);
       setSelectedAvatarFile(compressedFile);
-      setPreviewUrl(URL.createObjectURL(compressedFile));
+      setPreviewUrl((prev) => {
+        if (prev && prev.startsWith("blob:")) {
+          URL.revokeObjectURL(prev);
+        }
+        return URL.createObjectURL(compressedFile);
+      });
     } catch (error) {
       console.error("Compression failed:", error);
       alert("Could not process image. Please try a different photo.");

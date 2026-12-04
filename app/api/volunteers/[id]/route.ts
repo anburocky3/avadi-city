@@ -1,6 +1,25 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
 import { mapPrismaVolunteerToVolunteer } from "@/lib/volunteer-db";
+
+async function getAuthorizedVolunteerActor() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get("avadi_session")?.value;
+  const session = token ? await verifyAuthToken(token) : null;
+  const isAdmin = await isUserAdmin(session);
+  if (!session?.userId && !isAdmin) return null;
+  return { userId: session?.userId || null, isAdmin };
+}
+
+function canMutateVolunteer(
+  existing: { userId: string | null },
+  actor: { userId: string | null; isAdmin: boolean },
+): boolean {
+  if (actor.isAdmin) return true;
+  return Boolean(existing.userId && actor.userId && existing.userId === actor.userId);
+}
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -40,8 +59,9 @@ export async function GET(
         Expires: "0",
       },
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("GET /api/volunteers/[id] error:", error);
+    return NextResponse.json({ error: "Failed to fetch volunteer" }, { status: 500 });
   }
 }
 
@@ -51,6 +71,11 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
+    const actor = await getAuthorizedVolunteerActor();
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await params;
     const body = await request.json();
 
@@ -67,6 +92,24 @@ export async function PUT(
       );
     }
 
+    if (!canMutateVolunteer(existing, actor)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    // Only admins may elevate status to active/approved
+    const allowedSelfStatuses = new Set(["paused", "active", "left"]);
+    const requestedStatus =
+      typeof body.status === "string" ? body.status.trim().toLowerCase() : "";
+    const safeStatus =
+      body.status !== undefined &&
+      (actor.isAdmin ||
+        (allowedSelfStatuses.has(requestedStatus) &&
+          (existing.status.toLowerCase() === "active" ||
+            existing.status.toLowerCase() === "approved" ||
+            existing.status.toLowerCase() === "paused")))
+        ? body.status
+        : undefined;
+
     const updated = await prisma.volunteer.update({
       where: { id: existing.id },
       data: {
@@ -74,7 +117,7 @@ export async function PUT(
         ...(body.ward && { ward: Number(body.ward) }),
         ...(body.gender && { gender: body.gender }),
         ...(body.age && { age: Number(body.age) }),
-        ...(body.status && { status: body.status }),
+        ...(safeStatus !== undefined && { status: safeStatus }),
         ...(body.bio !== undefined && { bio: body.bio }),
         ...(body.skills && { skills: body.skills }),
         ...(body.interests && { interests: body.interests }),
@@ -97,37 +140,40 @@ export async function PUT(
     return NextResponse.json(mapPrismaVolunteerToVolunteer(updated), {
       status: 200,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("PUT /api/volunteers/[id] error:", error);
+    return NextResponse.json({ error: "Failed to update volunteer" }, { status: 500 });
   }
 }
 
 // DELETE /api/volunteers/[id]
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { id } = await params;
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get("userId");
-
-    const orClauses: any[] = [{ id }, { displayId: id }];
-    if (userId) {
-      orClauses.push({ userId });
+    const actor = await getAuthorizedVolunteerActor();
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    const { id } = await params;
 
     const existing = await prisma.volunteer.findFirst({
       where: {
-        OR: orClauses,
+        OR: [{ id }, { displayId: id }],
       },
     });
 
     if (!existing) {
       return NextResponse.json(
-        { success: true, message: "Volunteer already deleted or not found" },
-        { status: 200 },
+        { error: "Volunteer not found" },
+        { status: 404 },
       );
+    }
+
+    if (!canMutateVolunteer(existing, actor)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     await prisma.volunteer.delete({
@@ -135,7 +181,8 @@ export async function DELETE(
     });
 
     return NextResponse.json({ success: true }, { status: 200 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("DELETE /api/volunteers/[id] error:", error);
+    return NextResponse.json({ error: "Failed to delete volunteer" }, { status: 500 });
   }
 }

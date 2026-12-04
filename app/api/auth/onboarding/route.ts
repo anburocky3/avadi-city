@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { completeOnboardingSchema } from "@/lib/validations/onboarding";
 import { prisma } from "@/lib/prisma";
+import { verifyOnboardingToken } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/api-utils";
 import bcrypt from "bcryptjs";
+import { BloodGroup, Gender } from "@/prisma/generated/prisma/enums";
 
 const bloodGroupEnumMap: Record<string, string> = {
   "A+": "A_POS",
@@ -16,7 +20,13 @@ const bloodGroupEnumMap: Record<string, string> = {
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const body = await parseJsonBody(req);
+    if (!body) {
+      return NextResponse.json(
+        { error: "Invalid request payload" },
+        { status: 400 },
+      );
+    }
 
     // 1. Strict validation of all combined onboarding steps
     const validation = completeOnboardingSchema.safeParse(body);
@@ -43,21 +53,28 @@ export async function POST(req: Request) {
       notification_enabled,
     } = validation.data;
 
-    const isDevMode =
-      process.env.NODE_ENV !== "production" ||
-      process.env.ENABLE_DEV_OTP === "true";
+    const normalizedEmail = email.trim().toLowerCase();
+    const isDevMode = process.env.NODE_ENV !== "production";
+
+    if (!isDevMode) {
+      const cookieStore = await cookies();
+      const otpCookie = cookieStore.get("avadi_otp_verified")?.value;
+      const verified = otpCookie ? await verifyOnboardingToken(otpCookie) : null;
+      if (!verified || verified.email !== normalizedEmail) {
+        return NextResponse.json(
+          { error: "Email OTP verification is required before onboarding." },
+          { status: 403 },
+        );
+      }
+    }
 
     // 2. Check if phone or email already belongs to an existing registered citizen
-    let existingUser = null;
-    try {
-      existingUser = await prisma.user.findFirst({
-        where: {
-          OR: [{ email }, { phone }],
-        },
-      });
-    } catch (dbErr) {
-      console.warn("DB check during onboarding skipped (DB offline):", dbErr);
-    }
+    const existingUser = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: normalizedEmail }, { phone }],
+      },
+      select: { id: true },
+    });
 
     if (existingUser) {
       return NextResponse.json(
@@ -70,39 +87,44 @@ export async function POST(req: Request) {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 3. Save user to database or use dev fallback
-    let newUser: any = null;
+    // 3. Save user to database (or dev fallback if DB offline locally)
+    let newUser: { id: string; name: string; wardNumber: number };
     try {
       newUser = await prisma.user.create({
         data: {
           name,
-          gender: gender as any, // Maps directly to Prisma Enum
+          gender: gender as Gender,
           dob: new Date(dob),
-          bloodGroup: (bloodGroupEnumMap[bloodGroup] || bloodGroup) as any, // Transforms "A-" to "A_NEG"
+          bloodGroup: (bloodGroupEnumMap[bloodGroup] || bloodGroup) as BloodGroup,
           phone,
-          email,
+          email: normalizedEmail,
           password: hashedPassword,
           wardNumber,
           streetName,
           notificationEnabled: notification_enabled,
-          isVerified: true, // Marked true since they passed OTP verification in step 3
+          isVerified: true,
+        },
+        select: {
+          id: true,
+          name: true,
+          wardNumber: true,
         },
       });
-    } catch (dbErr: any) {
-      console.warn("DB save failed during onboarding:", dbErr?.message || dbErr);
+    } catch (dbErr: unknown) {
+      console.warn("DB save failed during onboarding:", dbErr);
       if (isDevMode) {
         newUser = {
           id: "dev-user-" + Date.now(),
           name,
           wardNumber: wardNumber || 14,
-          streetName: streetName || "Main Road",
-          email,
-          phone,
         };
       } else {
         throw dbErr;
       }
     }
+
+    const cookieStore = await cookies();
+    cookieStore.delete("avadi_otp_verified");
 
     return NextResponse.json(
       {
@@ -116,7 +138,7 @@ export async function POST(req: Request) {
       },
       { status: 201 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Onboarding Save Error:", error);
     return NextResponse.json(
       { error: "Failed to save onboarding data to the database." },

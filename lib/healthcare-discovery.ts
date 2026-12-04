@@ -73,39 +73,9 @@ export const WARD_COORDINATES: Record<number, { lat: number; lng: number }> = {
   48: { lat: 13.1315, lng: 80.1495 },
 };
 
-/**
- * Parses time strings like "9:00 AM", "10:30 PM", "6 PM", "2 AM" or 24h "09:00", "22:30"
- * into minutes from midnight (0 to 1439).
- */
-export function parseTimeToMinutes(timeStr: string | null | undefined): number | null {
-  if (!timeStr) return null;
-  const clean = timeStr.trim().toLowerCase();
+import { parseTimeToMinutes } from "@/lib/food-discovery";
 
-  // 1. 12-hour format with AM/PM (e.g. "9:00 AM", "10:30 PM", "6 PM", "2:00 am")
-  const match12 = clean.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
-  if (match12) {
-    let hours = parseInt(match12[1], 10);
-    const minutes = match12[2] ? parseInt(match12[2], 10) : 0;
-    const period = match12[3].toLowerCase();
-
-    if (period === "pm" && hours < 12) hours += 12;
-    if (period === "am" && hours === 12) hours = 0;
-
-    return hours * 60 + minutes;
-  }
-
-  // 2. 24-hour format (e.g. "09:00", "22:30", "14:00")
-  const match24 = clean.match(/^(\d{1,2}):(\d{2})$/);
-  if (match24) {
-    const hours = parseInt(match24[1], 10);
-    const minutes = parseInt(match24[2], 10);
-    if (hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60) {
-      return hours * 60 + minutes;
-    }
-  }
-
-  return null;
-}
+export { parseTimeToMinutes };
 
 /**
  * Formats a time string into standard 12-hour AM/PM format (e.g. "9:00 AM", "10:00 PM").

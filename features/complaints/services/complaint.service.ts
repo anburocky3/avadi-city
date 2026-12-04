@@ -7,16 +7,14 @@ async function responseData<T>(response: Response, fallback: string): Promise<T>
 }
 
 export async function getComplaints(): Promise<Complaint[]> {
-  try {
-    const response = await fetch("/api/complaints", {
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-    });
-    if (!response.ok) return [];
-    return await response.json();
-  } catch {
-    return [];
-  }
+  const response = await fetch("/api/complaints", {
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+  });
+  return responseData<Complaint[]>(
+    response,
+    "Failed to load complaints from database",
+  );
 }
 
 export async function createComplaint(data: AddComplaintInput): Promise<Complaint> {

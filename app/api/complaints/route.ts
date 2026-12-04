@@ -8,16 +8,17 @@ import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
 import { ALL_AVADI_STREETS } from "@/lib/wards";
-import { initialComplaints } from "@/data/complaints";
+import { parseWardParam, validateImageFile } from "@/lib/api-utils";
 
 // GET /api/complaints
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const ward = searchParams.get("ward");
+    const wardNum = parseWardParam(ward);
 
     const complaints = await prisma.complaint.findMany({
-      where: ward && ward !== "all" ? { incidentWard: Number(ward) } : {},
+      where: wardNum !== null ? { incidentWard: wardNum } : {},
       orderBy: { createdAt: "desc" },
     });
 
@@ -55,21 +56,13 @@ export async function GET(request: Request) {
       return NextResponse.json(sanitizedComplaints, { status: 200 });
     }
 
-    const filtered =
-      ward && ward !== "all"
-        ? initialComplaints.filter((c: any) => String(c.ward) === String(ward))
-        : initialComplaints;
-
-    return NextResponse.json(filtered, { status: 200 });
+    return NextResponse.json([], { status: 200 });
   } catch (error: any) {
-    const { searchParams } = new URL(request.url);
-    const ward = searchParams.get("ward");
-    const filtered =
-      ward && ward !== "all"
-        ? initialComplaints.filter((c: any) => String(c.ward) === String(ward))
-        : initialComplaints;
-
-    return NextResponse.json(filtered, { status: 200 });
+    console.error("GET /api/complaints error:", error);
+    return NextResponse.json(
+      { error: "Failed to load complaints from database" },
+      { status: 500 },
+    );
   }
 }
 
@@ -166,16 +159,21 @@ export async function POST(request: Request) {
       );
     }
 
-    // Process Images
-    const rawFiles = formData.getAll("images") as File[];
-    const validImageFiles = rawFiles
-      .filter((file) => file && file.size > 0 && file.type.startsWith("image/"))
-      .slice(0, 3);
-
+    // Process Images (strict raster MIME + 10MB limit per file, blocks SVG XSS)
+    const rawFiles = formData.getAll("images").slice(0, 3);
     const imageUrls: string[] = [];
 
-    for (const file of validImageFiles) {
-      const inputBuffer = Buffer.from(await file.arrayBuffer());
+    for (const file of rawFiles) {
+      if (!file || (file instanceof File && file.size === 0)) continue;
+      const imgValidation = validateImageFile(file, 10 * 1024 * 1024);
+      if (!imgValidation.ok) {
+        return NextResponse.json(
+          { success: false, message: imgValidation.error },
+          { status: 400 },
+        );
+      }
+
+      const inputBuffer = Buffer.from(await imgValidation.file.arrayBuffer());
 
       let compressedBuffer = await sharp(inputBuffer)
         .resize(1920, 1920, { fit: "inside", withoutEnlargement: true })
@@ -289,14 +287,12 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Complaint Submission Error:", error);
     return NextResponse.json(
       {
         success: false,
-        message:
-          error?.message ||
-          "Internal server error occurred while processing grievance.",
+        message: "Internal server error occurred while processing grievance.",
       },
       { status: 500 },
     );

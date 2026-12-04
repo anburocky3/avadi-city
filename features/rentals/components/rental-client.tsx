@@ -3,7 +3,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import imageCompression from "browser-image-compression";
 import {
   Building2,
   Search,
@@ -25,7 +24,9 @@ import {
   Bus,
   Trash2,
   UserCircle2,
+  ShieldAlert,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 
 import { Card, Modal, EmptyState } from "@/components/shared-components";
@@ -42,12 +43,15 @@ export type { RentalProperty } from "@/types/rental";
 export interface RentalsClientProps {
   initialRentals: RentalProperty[];
   initialPropertyId?: string;
+  hasLoadError?: boolean;
 }
 
 export const RentalsClient: React.FC<RentalsClientProps> = ({
   initialRentals,
   initialPropertyId,
+  hasLoadError = false,
 }) => {
+  const router = useRouter();
   const t = useTranslations("rentals");
   const { activeWard } = useWard();
 
@@ -79,9 +83,8 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
   // Temporary toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Load locally saved posts and merge only listings not present in the server data.
+  // Track locally created listing IDs only so "My Listings" reflects DB records posted from this browser
   useEffect(() => {
-    let localSaved: RentalProperty[] = [];
     let deletedIds = new Set<string>();
 
     try {
@@ -101,22 +104,22 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
       if (stored) {
         const parsed: RentalProperty[] = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          localSaved = parsed.filter((p) => !deletedIds.has(p.id));
-          setMyListingIds(new Set(localSaved.map((p) => p.id)));
+          setMyListingIds(
+            new Set(
+              parsed
+                .filter((p) => !deletedIds.has(p.id))
+                .map((p) => p.id),
+            ),
+          );
         }
       }
     } catch (e) {
-      console.error("Failed to load user rentals from localStorage:", e);
+      console.error("Failed to read user rental IDs from localStorage:", e);
     }
 
-    const serverIds = new Set(initialRentals.map((rental) => rental.id));
-    const unsyncedLocal = localSaved.filter(
-      (property) => !serverIds.has(property.id) && !deletedIds.has(property.id),
+    setRentalList(
+      initialRentals.filter((rental) => !deletedIds.has(rental.id)),
     );
-    setRentalList([
-      ...unsyncedLocal,
-      ...initialRentals.filter((rental) => !deletedIds.has(rental.id)),
-    ]);
   }, [initialRentals]);
 
   // Helper to extract target property ID from initial prop, pathname (/rental/[slug] or /rentals/[slug]), or search params
@@ -583,7 +586,23 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
 
       {/* Property Cards Grid */}
       <div className="space-y-4">
-        {filteredRentals.length > 0 ? (
+        {hasLoadError ? (
+          <EmptyState
+            icon={ShieldAlert}
+            title="Unable to Load Property Listings"
+            description="There was a temporary problem loading properties from the database. Please refresh or try again later."
+            actionText="Refresh Page"
+            onAction={() => window.location.reload()}
+          />
+        ) : rentalList.length === 0 ? (
+          <EmptyState
+            icon={Home}
+            title="No Properties Listed Yet"
+            description="Genuine rental, commercial, PG, and sale listings from the community will appear here once posted."
+            actionText="Post a Property"
+            onAction={() => router.push("/rentals/post")}
+          />
+        ) : filteredRentals.length > 0 ? (
           filteredRentals.map((rental) => {
             const coverPhoto =
               rental.imageUrl ||

@@ -1,11 +1,15 @@
+"use client";
+
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import "leaflet/dist/leaflet.css";
 import { Crosshair, Loader2, MapPin } from "lucide-react";
 
+const COORD_EPSILON = 0.00001;
+
 const MapLocationPicker = ({
   defaultLat = 13.1169,
   defaultLng = 80.0972,
-  zoom = 14,
+  zoom,
   onLocationSelect,
   onError,
   onReverseGeocode,
@@ -18,44 +22,78 @@ const MapLocationPicker = ({
   onReverseGeocode?: (lat: number, lng: number) => void;
 }) => {
   const mapRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mapInstance = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const markerInstance = useRef<any>(null);
-  const isInternalDragging = useRef(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const avadiBoundsRef = useRef<any>(null);
+  const lastEmittedCoordsRef = useRef<{ lat: number; lng: number } | null>(
+    null,
+  );
+  const isMountedRef = useRef(true);
   const [isLocating, setIsLocating] = useState(false);
 
-  // Expose a method to programmatically fly the map to a given location
-  const flyToLocation = useCallback(
+  // Always keep latest props/callbacks accessible to Leaflet event handlers
+  const latestPropsRef = useRef({
+    defaultLat,
+    defaultLng,
+    zoom,
+    onLocationSelect,
+    onError,
+    onReverseGeocode,
+  });
+  useEffect(() => {
+    latestPropsRef.current = {
+      defaultLat,
+      defaultLng,
+      zoom,
+      onLocationSelect,
+      onError,
+      onReverseGeocode,
+    };
+  });
+
+  // Move marker and map center deterministically without mid-flight animation cancellation on resize
+  const moveMapAndMarker = useCallback(
     (lat: number, lng: number, targetZoom?: number) => {
-      if (!mapInstance.current || !markerInstance.current) return;
-      isInternalDragging.current = true;
-      markerInstance.current.setLatLng([lat, lng]);
-      const z = targetZoom || 16;
-      if (typeof mapInstance.current.flyTo === "function") {
-        mapInstance.current.flyTo([lat, lng], z, { duration: 0.8 });
-      } else {
-        mapInstance.current.setView([lat, lng], z);
+      const map = mapInstance.current;
+      const marker = markerInstance.current;
+      if (!map || !marker || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return;
       }
-      setTimeout(() => {
-        mapInstance.current?.invalidateSize();
-      }, 150);
+
+      if (typeof map.stop === "function") {
+        map.stop();
+      }
+      map.invalidateSize({ pan: false });
+      marker.setLatLng([lat, lng]);
+      const z = targetZoom ?? map.getZoom() ?? 16;
+      map.setView([lat, lng], z, { animate: false });
     },
     [],
   );
 
   const handleUseCurrentLocation = useCallback(() => {
+    const {
+      onError: currentOnError,
+      onLocationSelect: currentOnSelect,
+      onReverseGeocode: currentOnReverseGeocode,
+    } = latestPropsRef.current;
+
     if (!navigator.geolocation) {
-      onError(
+      currentOnError(
         "Location access is not supported by your browser. Please select your location manually on the map.",
       );
       return;
     }
 
     setIsLocating(true);
-    onError(null);
+    currentOnError(null);
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (!isMountedRef.current) return;
         const { latitude, longitude } = position.coords;
 
         // Validate coordinates are within Avadi bounds
@@ -63,7 +101,7 @@ const MapLocationPicker = ({
           const L = require("leaflet");
           const latlng = L.latLng(latitude, longitude);
           if (!avadiBoundsRef.current.contains(latlng)) {
-            onError(
+            latestPropsRef.current.onError(
               "Your current location appears to be outside Avadi Corporation limits. Please select your location manually on the map.",
             );
             setIsLocating(false);
@@ -71,33 +109,35 @@ const MapLocationPicker = ({
           }
         }
 
-        flyToLocation(latitude, longitude, 17);
-        onLocationSelect(latitude, longitude);
-        onReverseGeocode?.(latitude, longitude);
-        onError(null);
+        lastEmittedCoordsRef.current = { lat: latitude, lng: longitude };
+        moveMapAndMarker(latitude, longitude, 17);
+        currentOnSelect(latitude, longitude);
+        currentOnReverseGeocode?.(latitude, longitude);
+        latestPropsRef.current.onError(null);
         setIsLocating(false);
       },
       (error) => {
+        if (!isMountedRef.current) return;
         setIsLocating(false);
         switch (error.code) {
           case error.PERMISSION_DENIED:
-            onError(
+            latestPropsRef.current.onError(
               "Location access is denied. Please enable location permissions in your browser settings or select your location manually.",
             );
             break;
           case error.POSITION_UNAVAILABLE:
-            onError(
+            latestPropsRef.current.onError(
               "Unable to detect your location. Please select it manually on the map.",
             );
             break;
           case error.TIMEOUT:
-            onError(
+            latestPropsRef.current.onError(
               "Location detection timed out. Please try again or select your location manually on the map.",
             );
             break;
           default:
-            onError(
-              "Unable to detect your location. Please select it manually on the map.",
+            latestPropsRef.current.onError(
+              "Unable to detect your location. Please select your location manually on the map.",
             );
         }
       },
@@ -107,119 +147,196 @@ const MapLocationPicker = ({
         maximumAge: 30000,
       },
     );
-  }, [flyToLocation, onLocationSelect, onError, onReverseGeocode]);
+  }, [moveMapAndMarker]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     if (
-      typeof window !== "undefined" &&
-      mapRef.current &&
-      !mapInstance.current
+      typeof window === "undefined" ||
+      !mapRef.current ||
+      mapInstance.current
     ) {
-      const L = require("leaflet");
-
-      delete L.Icon.Default.prototype._getIconUrl;
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl:
-          "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-        iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-        shadowUrl:
-          "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-      });
-
-      // Define Avadi Bounding Box (~20km radius equivalent)
-      const avadiBounds = L.latLngBounds(
-        L.latLng(13.01, 79.99), // South-West Limit
-        L.latLng(13.22, 80.2), // North-East Limit
-      );
-      avadiBoundsRef.current = avadiBounds;
-
-      const initialZoom = zoom || 14;
-      const map = L.map(mapRef.current, {
-        maxBounds: avadiBounds, // Restricts panning outside Avadi
-        maxBoundsViscosity: 1.0,
-        minZoom: 11,
-        maxZoom: 18,
-      }).setView([defaultLat, defaultLng], initialZoom);
-
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "© OpenStreetMap contributors",
-      }).addTo(map);
-
-      const marker = L.marker([defaultLat, defaultLng], {
-        draggable: true,
-      }).addTo(map);
-
-      // Validation Function
-      const validateAndSetLocation = (latlng: any) => {
-        isInternalDragging.current = true;
-        if (avadiBounds.contains(latlng)) {
-          marker.setLatLng(latlng);
-          onLocationSelect(latlng.lat, latlng.lng);
-          onError(null);
-          onReverseGeocode?.(latlng.lat, latlng.lng);
-        } else {
-          // Snap back to Avadi center if dragged outside limits
-          marker.setLatLng([defaultLat, defaultLng]);
-          map.setView([defaultLat, defaultLng], initialZoom);
-          onLocationSelect(defaultLat, defaultLng);
-          onError("Location must be within Avadi Corporation limits.");
-        }
-      };
-
-      marker.on("dragend", () => validateAndSetLocation(marker.getLatLng()));
-      map.on("click", (e: any) => validateAndSetLocation(e.latlng));
-
-      mapInstance.current = map;
-      markerInstance.current = marker;
-      onLocationSelect(defaultLat, defaultLng);
-
-      // Ensure proper tile calculations after DOM layout settles
-      setTimeout(() => {
-        map.invalidateSize();
-      }, 250);
+      return;
     }
 
+    const L = require("leaflet");
+    const containerEl = mapRef.current;
+
+    delete L.Icon.Default.prototype._getIconUrl;
+    L.Icon.Default.mergeOptions({
+      iconRetinaUrl:
+        "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
+      iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+      shadowUrl:
+        "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
+    });
+
+    // Define Avadi Bounding Box (~20km radius equivalent)
+    const avadiBounds = L.latLngBounds(
+      L.latLng(13.01, 79.99), // South-West Limit
+      L.latLng(13.22, 80.2), // North-East Limit
+    );
+    avadiBoundsRef.current = avadiBounds;
+
+    const {
+      defaultLat: initLat,
+      defaultLng: initLng,
+      zoom: initZoomProp,
+    } = latestPropsRef.current;
+    const safeLat = Number.isFinite(initLat) ? initLat : 13.1169;
+    const safeLng = Number.isFinite(initLng) ? initLng : 80.0972;
+    const initialZoom = initZoomProp ?? 14;
+
+    const map = L.map(containerEl, {
+      maxBounds: avadiBounds, // Restricts panning outside Avadi
+      maxBoundsViscosity: 1.0,
+      minZoom: 11,
+      maxZoom: 18,
+    }).setView([safeLat, safeLng], initialZoom);
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "© OpenStreetMap contributors",
+    }).addTo(map);
+
+    const marker = L.marker([safeLat, safeLng], {
+      draggable: true,
+    }).addTo(map);
+
+    // Validation Function using latestPropsRef so callbacks/fallback never go stale
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const validateAndSetLocation = (latlng: any) => {
+      const {
+        defaultLat: curDefaultLat,
+        defaultLng: curDefaultLng,
+        zoom: curZoom,
+        onLocationSelect: currentOnSelect,
+        onError: currentOnError,
+        onReverseGeocode: currentOnReverseGeocode,
+      } = latestPropsRef.current;
+
+      if (avadiBounds.contains(latlng)) {
+        lastEmittedCoordsRef.current = { lat: latlng.lat, lng: latlng.lng };
+        marker.setLatLng(latlng);
+        currentOnSelect(latlng.lat, latlng.lng);
+        currentOnError(null);
+        currentOnReverseGeocode?.(latlng.lat, latlng.lng);
+      } else {
+        const fallbackLat = Number.isFinite(curDefaultLat)
+          ? curDefaultLat
+          : 13.1169;
+        const fallbackLng = Number.isFinite(curDefaultLng)
+          ? curDefaultLng
+          : 80.0972;
+        lastEmittedCoordsRef.current = { lat: fallbackLat, lng: fallbackLng };
+        if (typeof map.stop === "function") {
+          map.stop();
+        }
+        marker.setLatLng([fallbackLat, fallbackLng]);
+        map.setView([fallbackLat, fallbackLng], curZoom ?? initialZoom, {
+          animate: false,
+        });
+        currentOnSelect(fallbackLat, fallbackLng);
+        currentOnError("Location must be within Avadi Corporation limits.");
+      }
+    };
+
+    marker.on("dragend", () => validateAndSetLocation(marker.getLatLng()));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    map.on("click", (e: any) => validateAndSetLocation(e.latlng));
+
+    mapInstance.current = map;
+    markerInstance.current = marker;
+
+    // Recalculate tiles cleanly when container settles or resizes (modals, step transitions, responsive changes)
+    let rafId: number | null = null;
+    const scheduleInvalidate = () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (mapInstance.current) {
+          mapInstance.current.invalidateSize({ pan: false });
+        }
+      });
+    };
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(scheduleInvalidate)
+        : null;
+    resizeObserver?.observe(containerEl);
+
+    const mountTimer = setTimeout(() => {
+      if (!isMountedRef.current || !mapInstance.current || !markerInstance.current) {
+        return;
+      }
+      mapInstance.current.invalidateSize({ pan: false });
+
+      // Ensure dynamically mounted maps pick up any coordinate update that arrived during chunk load
+      if (!lastEmittedCoordsRef.current) {
+        const { defaultLat: latestLat, defaultLng: latestLng, zoom: latestZoom } =
+          latestPropsRef.current;
+        if (Number.isFinite(latestLat) && Number.isFinite(latestLng)) {
+          const curPos = markerInstance.current.getLatLng();
+          const hasChanged =
+            Math.abs(curPos.lat - latestLat) > COORD_EPSILON ||
+            Math.abs(curPos.lng - latestLng) > COORD_EPSILON;
+          if (hasChanged) {
+            const z =
+              latestZoom ?? Math.max(mapInstance.current.getZoom() || 15, 16);
+            moveMapAndMarker(latestLat, latestLng, z);
+          }
+        }
+      }
+    }, 250);
+
     return () => {
+      isMountedRef.current = false;
+      clearTimeout(mountTimer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       if (mapInstance.current) {
+        mapInstance.current.off();
         mapInstance.current.remove();
         mapInstance.current = null;
         markerInstance.current = null;
+        avadiBoundsRef.current = null;
+        lastEmittedCoordsRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Sync marker position and map center when coordinates change externally
   useEffect(() => {
-    if (isInternalDragging.current) {
-      isInternalDragging.current = false;
+    if (!Number.isFinite(defaultLat) || !Number.isFinite(defaultLng)) {
       return;
     }
+
+    const lastEmitted = lastEmittedCoordsRef.current;
+    if (
+      lastEmitted &&
+      Math.abs(lastEmitted.lat - defaultLat) <= COORD_EPSILON &&
+      Math.abs(lastEmitted.lng - defaultLng) <= COORD_EPSILON
+    ) {
+      lastEmittedCoordsRef.current = null;
+      return;
+    }
+    lastEmittedCoordsRef.current = null;
 
     if (mapInstance.current && markerInstance.current) {
       const currentPos = markerInstance.current.getLatLng();
       const currentZoom = mapInstance.current.getZoom();
-      const targetZoom = zoom || 15;
       const hasMoved =
-        Math.abs(currentPos.lat - defaultLat) > 0.00005 ||
-        Math.abs(currentPos.lng - defaultLng) > 0.00005;
+        Math.abs(currentPos.lat - defaultLat) > COORD_EPSILON ||
+        Math.abs(currentPos.lng - defaultLng) > COORD_EPSILON;
+      const targetZoom =
+        zoom ?? (hasMoved ? Math.max(currentZoom || 15, 16) : currentZoom || 14);
       const zoomChanged = zoom !== undefined && currentZoom !== zoom;
 
       if (hasMoved || zoomChanged) {
-        markerInstance.current.setLatLng([defaultLat, defaultLng]);
-        if (typeof mapInstance.current.flyTo === "function") {
-          mapInstance.current.flyTo([defaultLat, defaultLng], targetZoom, {
-            duration: 0.8,
-          });
-        } else {
-          mapInstance.current.setView([defaultLat, defaultLng], targetZoom);
-        }
-        setTimeout(() => {
-          mapInstance.current?.invalidateSize();
-        }, 150);
+        moveMapAndMarker(defaultLat, defaultLng, targetZoom);
       }
     }
-  }, [defaultLat, defaultLng, zoom]);
+  }, [defaultLat, defaultLng, zoom, moveMapAndMarker]);
 
   return (
     <div className="space-y-2">

@@ -26,6 +26,8 @@ import {
 import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
 import { timeAgo } from "@/utils/helper";
+import { buildGoogleMapsDirectionsUrl } from "@/lib/coordinates";
+import { getWardName } from "@/data/wards";
 import { PlaceDetail, PlaceReviewItem, PlaceReviewStats } from "../types";
 import { resolvePlacePricing } from "../pricing";
 
@@ -103,14 +105,18 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
     return list;
   }, [place.imageUrl, place.additionalImages]);
 
-  // Construct Google Maps directions URL
+  // Construct Google Maps directions URL using place name and area so Google Maps shows visible place/area details
   const directionsUrl = useMemo(() => {
-    if (place.latitude && place.longitude) {
-      return `https://www.google.com/maps/search/?api=1&query=${place.latitude},${place.longitude}`;
-    }
-    const formattedName = encodeURIComponent(place.name.replace(/\s+/g, "+"));
-    return `https://www.google.com/maps/search/?api=1&query=${formattedName}+Avadi`;
-  }, [place.name, place.latitude, place.longitude]);
+    const areaLabel = place.areaLandmark || getWardName(place.ward);
+    return (
+      buildGoogleMapsDirectionsUrl({
+        name: place.name,
+        area: areaLabel,
+        latitude: place.latitude,
+        longitude: place.longitude,
+      }) || "https://www.google.com/maps/dir/?api=1&destination=Avadi%2C%20Chennai"
+    );
+  }, [place.name, place.areaLandmark, place.ward, place.latitude, place.longitude]);
 
   // Native share with clipboard fallback
   const handleShare = async (e?: React.MouseEvent) => {

@@ -1,4 +1,4 @@
-import { initialJobsData } from "@/data/jobSpots";
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import type {
   ApplicantItem,
@@ -14,6 +14,7 @@ export interface JobsPageData {
   jobs: JobVacancy[];
   userApplications: UserApplication[];
   appliedCompanies: string[];
+  hasLoadError: boolean;
 }
 
 export interface JobDetailRecord {
@@ -110,23 +111,6 @@ export async function getJobApplyPageData(
     }
   } catch (error) {
     console.warn("Could not query Prisma for job vacancy:", error);
-  }
-
-  if (!job) {
-    const seed = initialJobsData.find((item) => item.id === jobId);
-    if (seed) {
-      job = {
-        id: seed.id,
-        role: seed.role,
-        businessName: seed.businessName,
-        location: seed.location,
-        salary: seed.salary,
-        jobType: seed.jobType,
-        workMode: "On-site",
-        qualifications: seed.qualifications,
-        details: seed.details,
-      };
-    }
   }
 
   return { job, jobOwnerId, jobOwnerEmail };
@@ -374,8 +358,8 @@ export async function getJobsPageData(
     }
   }
 
-  const seedJobs = (initialJobsData || []) as JobVacancy[];
-  let jobs = seedJobs;
+  let jobs: JobVacancy[] = [];
+  let hasLoadError = false;
 
   try {
     const records = await prisma.jobVacancy.findMany({
@@ -383,7 +367,7 @@ export async function getJobsPageData(
       orderBy: { createdAt: "desc" },
     });
 
-    const databaseJobs: JobVacancy[] = records.map((job) => {
+    jobs = records.map((job) => {
       let requirements: string[] | undefined;
       if (job.requirements) {
         try {
@@ -427,25 +411,17 @@ export async function getJobsPageData(
         ownerId: job.ownerId,
       };
     });
-
-    const databaseIds = new Set(databaseJobs.map((job) => job.id));
-    jobs = [
-      ...databaseJobs,
-      ...seedJobs.filter((job) => !databaseIds.has(job.id)),
-    ];
   } catch (error) {
-    console.warn(
-      "Database unavailable for jobs query. Falling back to default Avadi job vacancies.",
-      error,
-    );
+    console.error("Failed to load approved jobs from database:", error);
+    hasLoadError = true;
   }
 
-  return { jobs, userApplications, appliedCompanies };
+  return { jobs, userApplications, appliedCompanies, hasLoadError };
 }
 
-export async function getJobDetailRecord(
+export const getJobDetailRecord = cache(async (
   jobId: string,
-): Promise<JobDetailRecord | null> {
+): Promise<JobDetailRecord | null> => {
   try {
     const record = await prisma.jobVacancy.findUnique({
       where: { id: jobId },
@@ -485,29 +461,5 @@ export async function getJobDetailRecord(
     console.error("Error looking up job vacancy:", error);
   }
 
-  const seed = initialJobsData.find((job) => job.id === jobId);
-  if (!seed) return null;
-
-  return {
-    id: seed.id,
-    role: seed.role,
-    businessName: seed.businessName,
-    category: "Retail",
-    jobType: seed.jobType || "Full-Time",
-    workMode: "On-site",
-    experience: "0–1 Years",
-    salary: seed.salary,
-    salaryType: "Per Month",
-    details: seed.details,
-    requirements: JSON.stringify(seed.requirements || []),
-    location: seed.location,
-    ward: seed.ward,
-    address: seed.location,
-    contact: seed.contact,
-    status: "APPROVED",
-    featured: Boolean(seed.featured),
-    openings: 1,
-    imageUrl: null,
-    _count: { applications: 0 },
-  };
-}
+  return null;
+});

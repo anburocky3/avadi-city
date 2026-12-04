@@ -33,6 +33,7 @@ import {
   HandshakeIcon,
   Bell,
   XCircle,
+  AlertTriangle,
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -46,6 +47,7 @@ import {
   Modal,
 } from "@/components/shared-components";
 import { useWard } from "@/context/wardContext";
+import { useNotification } from "@/features/notifications/context/NotificationContext";
 import LostReportForm from "./lost-report-form";
 
 export const CATEGORIES = [
@@ -1490,7 +1492,12 @@ export default function LostFoundClient() {
   const queryClient = useQueryClient();
 
   // Public listing query
-  const { data: items = [], isLoading } = useQuery<LostFoundItem[]>({
+  const {
+    data: items = [],
+    isLoading,
+    isError: isItemsError,
+    refetch: refetchItems,
+  } = useQuery<LostFoundItem[]>({
     queryKey: [
       "lost-found",
       activeTab,
@@ -1519,9 +1526,12 @@ export default function LostFoundClient() {
   const modalScrollRef = useRef<HTMLDivElement>(null);
 
   // My Reports query
-  const { data: myItems = [], isLoading: isLoadingMy } = useQuery<
-    LostFoundItem[]
-  >({
+  const {
+    data: myItems = [],
+    isLoading: isLoadingMy,
+    isError: isMyError,
+    refetch: refetchMy,
+  } = useQuery<LostFoundItem[]>({
     queryKey: ["lost-found-my", filterStatus],
     queryFn: async () => {
       const params = new URLSearchParams();
@@ -1559,25 +1569,13 @@ export default function LostFoundClient() {
     setTimeout(() => setSuccessMsg(null), 4000);
   };
 
-  // Pending incoming claim requests badge (for owner's My Reports tab)
-  const { data: pendingClaimsCount = 0 } = useQuery<number>({
-    queryKey: ["lost-found-claims-badge"],
-    queryFn: async () => {
-      const res = await fetch(
-        "/api/lost-found/claims?role=owner&status=PENDING",
-        {
-          credentials: "include",
-        },
-      );
-      if (!res.ok) return 0;
-      const data: LostFoundClaim[] = await res.json();
-      return data.length;
-    },
-    refetchInterval: 30000, // check every 30s
-  });
+  // Reuse notification context instead of duplicate polling query
+  const { pendingIncoming } = useNotification();
+  const pendingClaimsCount = pendingIncoming.length;
 
   const displayItems = activeTab === "my" ? myItems : items;
   const isLoadingAny = activeTab === "my" ? isLoadingMy : isLoading;
+  const isErrorAny = activeTab === "my" ? isMyError : isItemsError;
 
   const tabs = [
     { key: "lost" as const, label: "Lost Items", emoji: "🔴", badge: 0 },
@@ -1790,6 +1788,20 @@ export default function LostFoundClient() {
         {/* Listing */}
         {isLoadingAny ? (
           <SkeletonLoader type="card" count={3} />
+        ) : isErrorAny ? (
+          <EmptyState
+            icon={AlertTriangle}
+            title="Unable to Load Lost & Found Reports"
+            description="There was a problem loading reports from the database. Please try again."
+            actionText="Retry"
+            onAction={() => {
+              if (activeTab === "my") {
+                void refetchMy();
+              } else {
+                void refetchItems();
+              }
+            }}
+          />
         ) : displayItems.length === 0 ? (
           <EmptyState
             icon={PackageSearch}

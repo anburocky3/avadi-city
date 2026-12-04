@@ -4,6 +4,7 @@ import { PUBLIC_R2_DOMAIN, r2Client, BUCKET_NAME } from "@/lib/r2";
 import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { parseJsonBody, parseWardParam } from "@/lib/api-utils";
 
 export async function PUT(
   request: Request,
@@ -28,16 +29,35 @@ export async function PUT(
       return NextResponse.json({ message: "Forbidden" }, { status: 403 });
     }
 
-    const body = await request.json();
+    const body = await parseJsonBody<{
+      text?: unknown;
+      category?: unknown;
+      ward?: unknown;
+      isEmergency?: unknown;
+    }>(request);
+    if (!body) {
+      return NextResponse.json({ message: "Invalid JSON body" }, { status: 400 });
+    }
     const { text, category, ward, isEmergency } = body;
+
+    const parsedWard = ward !== undefined ? parseWardParam(ward) : feed.ward;
+    const nextWard = parsedWard ?? feed.ward;
+    const nextText =
+      typeof text === "string" && text.trim().length > 0
+        ? text.trim()
+        : feed.text;
+    const nextCategory =
+      typeof category === "string" && category.trim().length > 0
+        ? category.trim()
+        : feed.category;
 
     // STRICT BUSINESS RULE: Notice `imageUrl` is intentionally excluded from update data!
     const updatedFeed = await prisma.feed.update({
       where: { id: id },
       data: {
-        text: text !== undefined ? text.trim() : feed.text,
-        category: category !== undefined ? category : feed.category,
-        ward: ward !== undefined ? ward.toString() : feed.ward,
+        text: nextText,
+        category: nextCategory,
+        ward: nextWard,
         isEmergency:
           isEmergency !== undefined ? Boolean(isEmergency) : feed.isEmergency,
       },

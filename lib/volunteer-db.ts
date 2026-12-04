@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/prisma";
 import { Volunteer } from "@/types/volunteer";
-import { seedVolunteers } from "@/data/seed";
 
 export function mapPrismaVolunteerToVolunteer(v: any): Volunteer {
   return {
@@ -74,56 +73,9 @@ export async function getDbVolunteers(): Promise<Volunteer[]> {
       orderBy: { createdAt: "desc" },
     });
 
-    if (list.length > 0) {
-      return list.map(mapPrismaVolunteerToVolunteer);
-    }
-
-    // Auto-seed initial volunteers into MySQL if table is currently empty
-    for (const sv of seedVolunteers) {
-      await prisma.volunteer.create({
-        data: {
-          displayId: sv.id,
-          userId: null,
-          fullName: sv.fullName,
-          ward: sv.ward,
-          gender: sv.gender,
-          age: sv.age,
-          dob: sv.dob || null,
-          mobile: sv.contact.mobile,
-          whatsapp: sv.contact.whatsapp,
-          area: sv.contact.area,
-          showPhonePublic: sv.contact.showPhonePublic,
-          emergencyName: sv.emergencyContact.name,
-          emergencyPhone: sv.emergencyContact.phone,
-          emergencyRelationship: sv.emergencyContact.relationship,
-          languages: sv.languages,
-          interests: sv.interests,
-          skills: sv.skills,
-          otherSkill: sv.otherSkill || null,
-          experience: sv.experience,
-          bio: sv.bio || null,
-          vehicle: sv.vehicle,
-          availability: sv.availability as any,
-          bloodGroup: sv.health.bloodGroup,
-          willDonateBlood: sv.health.willDonateBlood,
-          lastDonation: sv.health.lastDonation || null,
-          fitness: sv.health.fitness,
-          conditions: sv.health.conditions || null,
-          guardian: (sv.guardian as any) || null,
-          conductConsent: sv.consents.conduct,
-          directoryConsent: sv.consents.directory,
-          truthfulConsent: sv.consents.truthful,
-          status: sv.status,
-        },
-      });
-    }
-
-    const seeded = await prisma.volunteer.findMany({
-      orderBy: { createdAt: "desc" },
-    });
-    return seeded.map(mapPrismaVolunteerToVolunteer);
+    return list.map(mapPrismaVolunteerToVolunteer);
   } catch (error) {
     console.error("Database query failed in getDbVolunteers:", error);
-    return seedVolunteers;
+    throw error;
   }
 }

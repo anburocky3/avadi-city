@@ -4,8 +4,6 @@ import type { Metadata } from "next";
 import { SkeletonLoader } from "@/components/shared-components";
 import { HealthcareClient } from "@/features/healthcare/components/healthcare-client";
 import type { HealthcareFacility } from "@/features/healthcare/types";
-import { WARD_COORDINATES } from "@/lib/healthcare-discovery";
-import { initialHealthcareSpots } from "@/data/healthcareSpots";
 import { getApprovedHealthcareFacilities } from "@/features/healthcare/services/healthcare.service";
 
 // Revalidate dynamically to reflect approved facilities
@@ -18,32 +16,14 @@ export const metadata: Metadata = {
 
 export default async function HealthcarePage() {
   let approvedDbFacilities: HealthcareFacility[] = [];
+  let hasError = false;
 
   try {
     approvedDbFacilities = await getApprovedHealthcareFacilities();
   } catch (error) {
     console.error("Failed to load approved facilities from database:", error);
+    hasError = true;
   }
-
-  // Prepend approved facilities before initial spots, ensuring initial spots have coordinates and verified status
-  const mappedSeedFacilities: HealthcareFacility[] = (
-    initialHealthcareSpots as unknown as HealthcareFacility[]
-  ).map((spot) => {
-    const lat = spot.latitude ?? WARD_COORDINATES[spot.ward]?.lat ?? 13.1169;
-    const lng = spot.longitude ?? WARD_COORDINATES[spot.ward]?.lng ?? 80.0972;
-    return {
-      ...spot,
-      latitude: lat,
-      longitude: lng,
-      status: "APPROVED",
-      isVerified: true,
-    };
-  });
-
-  const facilities: HealthcareFacility[] = [
-    ...approvedDbFacilities,
-    ...mappedSeedFacilities,
-  ];
 
   return (
     <Suspense
@@ -54,7 +34,10 @@ export default async function HealthcarePage() {
         </div>
       }
     >
-      <HealthcareClient initialFacilities={facilities} />
+      <HealthcareClient
+        initialFacilities={approvedDbFacilities}
+        hasError={hasError}
+      />
     </Suspense>
   );
 }

@@ -6,6 +6,7 @@ import * as zod from "zod";
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { parseWardParam, validateImageFile } from "@/lib/api-utils";
 
 // --- SERVER-SIDE VALIDATION SCHEMA ---
 const serverCreateSchema = zod.object({
@@ -61,8 +62,9 @@ export async function GET(request: Request) {
 
     const where: any = {};
 
-    if (ward && ward !== "all") {
-      where.ward = parseInt(ward);
+    const wardNum = parseWardParam(ward);
+    if (wardNum !== null) {
+      where.ward = wardNum;
     }
     if (type && (type === "lost" || type === "found")) {
       where.type = type;
@@ -176,23 +178,29 @@ export async function POST(request: Request) {
 
     const validData = validationResult.data;
 
-    // Process Image (optional — up to 1 image for Lost & Found)
-    const rawFile = formData.get("image") as File | null;
+    // Process Image (optional — up to 1 raster image <= 5MB for Lost & Found)
+    const rawFile = formData.get("image");
     let imageUrl: string | null = null;
     const imageUrls: string[] = [];
 
-    if (rawFile && rawFile.size > 0 && rawFile.type.startsWith("image/")) {
-      const inputBuffer = Buffer.from(await rawFile.arrayBuffer());
-      const rawExt = rawFile.type.split("/")[1] || "jpg";
-      const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-      const fileKey = `lost-found/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
+    if (rawFile && rawFile instanceof File && rawFile.size > 0) {
+      const imgValidation = validateImageFile(rawFile);
+      if (!imgValidation.ok) {
+        return NextResponse.json(
+          { success: false, message: imgValidation.error },
+          { status: 400 },
+        );
+      }
+
+      const inputBuffer = Buffer.from(await imgValidation.file.arrayBuffer());
+      const fileKey = `lost-found/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${imgValidation.ext}`;
 
       await r2Client.send(
         new PutObjectCommand({
           Bucket: BUCKET_NAME,
           Key: fileKey,
           Body: inputBuffer,
-          ContentType: rawFile.type,
+          ContentType: imgValidation.mimeType,
         }),
       );
 
@@ -242,13 +250,12 @@ export async function POST(request: Request) {
       { success: true, message: "Report submitted successfully", item: newItem },
       { status: 201 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Lost & Found POST error:", error);
     return NextResponse.json(
       {
         success: false,
-        message:
-          error?.message || "Internal server error while submitting report",
+        message: "Internal server error while submitting report",
       },
       { status: 500 },
     );

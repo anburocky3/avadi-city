@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import { WARD_COORDINATES } from "@/lib/healthcare-discovery";
 import type { HealthcareFacility } from "@/features/healthcare/types";
@@ -19,9 +20,9 @@ function parseServices(value: unknown): string[] {
     : [];
 }
 
-export async function getApprovedHealthcareFacilities(): Promise<
+export const getApprovedHealthcareFacilities = cache(async (): Promise<
   HealthcareFacility[]
-> {
+> => {
   const facilities = await prisma.healthcareFacility.findMany({
     where: { status: "APPROVED" },
     orderBy: { createdAt: "desc" },
@@ -70,4 +71,4 @@ export async function getApprovedHealthcareFacilities(): Promise<
       isVerified: facility.status === "APPROVED",
     };
   });
-}
+});

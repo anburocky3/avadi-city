@@ -6,7 +6,6 @@ import * as zod from "zod";
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
-import { initialJobsData } from "@/data/jobSpots";
 
 // Server-side validation schema for candidate details (FIX 5 - Uppercase Full Name)
 const applySchema = zod.object({
@@ -47,7 +46,7 @@ async function uploadResumeFile(file: File): Promise<{ url: string; fileName: st
   const fileName = file.name || "resume.pdf";
   const fileExt = fileName.substring(fileName.lastIndexOf(".")).toLowerCase();
 
-  if (!allowedExtensions.includes(fileExt) || (file.type && file.type !== "application/pdf")) {
+  if (!allowedExtensions.includes(fileExt) || file.type !== "application/pdf") {
     throw new Error("Please upload a PDF file only.");
   }
 
@@ -58,6 +57,10 @@ async function uploadResumeFile(file: File): Promise<{ url: string; fileName: st
 
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
+
+  if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw new Error("Invalid PDF signature. Please upload a genuine PDF file.");
+  }
 
   const isR2Configured = Boolean(
     BUCKET_NAME &&
@@ -161,46 +164,9 @@ export async function POST(
     const resumeFile = formData.get("resume") as File | null;
 
     // 4. Ensure target Job exists and is active
-    let targetJob = await prisma.jobVacancy.findUnique({
+    const targetJob = await prisma.jobVacancy.findUnique({
       where: { id: jobId },
     });
-
-    if (!targetJob) {
-      // Check if this is an approved seed job from initialJobsData
-      const seedJob = initialJobsData.find((j) => j.id === jobId);
-      if (seedJob) {
-        try {
-          const systemUser = await prisma.user.findFirst();
-          if (systemUser) {
-            targetJob = await prisma.jobVacancy.upsert({
-              where: { id: seedJob.id },
-              update: {},
-              create: {
-                id: seedJob.id,
-                role: seedJob.role,
-                category: "Retail",
-                jobType: seedJob.jobType || "Full-Time",
-                workMode: "On-site",
-                experience: "0–1 Years",
-                salary: seedJob.salary,
-                businessName: seedJob.businessName,
-                details: seedJob.details,
-                requirements: JSON.stringify(seedJob.requirements || []),
-                location: seedJob.location || "Avadi",
-                ward: seedJob.ward || 22,
-                address: seedJob.location || "Avadi",
-                contact: seedJob.contact,
-                status: "APPROVED",
-                openings: 1,
-                ownerId: systemUser.id,
-              },
-            });
-          }
-        } catch (seedErr) {
-          console.warn("Could not upsert seed job into db:", seedErr);
-        }
-      }
-    }
 
     if (!targetJob) {
       return NextResponse.json(
@@ -293,13 +259,17 @@ export async function POST(
           alreadyApplied: true,
           message:
             "You have already applied to a vacancy at this company. You can track your existing application under My Applications.",
-          existingApplication: {
-            id: existingCompanyApplication.id,
-            jobId: existingCompanyApplication.jobId,
-            role: existingCompanyApplication.job?.role,
-            businessName: existingCompanyApplication.job?.businessName,
-            status: existingCompanyApplication.status,
-          },
+          ...(userId
+            ? {
+                existingApplication: {
+                  id: existingCompanyApplication.id,
+                  jobId: existingCompanyApplication.jobId,
+                  role: existingCompanyApplication.job?.role,
+                  businessName: existingCompanyApplication.job?.businessName,
+                  status: existingCompanyApplication.status,
+                },
+              }
+            : {}),
         },
         { status: 409 }
       );

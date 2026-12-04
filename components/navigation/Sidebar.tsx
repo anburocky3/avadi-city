@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -32,7 +33,11 @@ import type { Route } from "next";
 // Adjust import paths according to your folder structure
 import { useWard } from "@/context/wardContext";
 import { Modal } from "@/components/shared-components";
-import { WardSelector } from "../ward-selector";
+
+const WardSelector = dynamic(
+  () => import("../ward-selector").then((mod) => mod.WardSelector),
+  { ssr: false },
+);
 
 // --- TYPESCRIPT DEFINITIONS ---
 
@@ -399,7 +404,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onClose={() => setIsWardModalOpen(false)}
         title="Select Active Ward"
       >
-        <WardSelector onClose={() => setIsWardModalOpen(false)} />
+        {isWardModalOpen && (
+          <WardSelector onClose={() => setIsWardModalOpen(false)} />
+        )}
       </Modal>
     </>
   );

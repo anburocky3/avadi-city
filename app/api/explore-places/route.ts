@@ -1,18 +1,11 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
 import * as zod from "zod";
 
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
-import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
+import { parseWardParam, uploadPublicImageFile } from "@/lib/api-utils";
 import { validateAndNormalizePricing } from "@/features/explore-places/pricing";
-import { matchesPlaceCategory } from "@/features/explore-places/constants/explore-places.data";
-
-const CLASSIFIED_CATEGORY_FILTERS = new Set([
-  "Education & Institutions",
-  "Government & Public Services",
-]);
 
 const createPlaceSchema = zod.object({
   name: zod.string().trim().min(2, "Place Name must be at least 2 characters").max(150),
@@ -68,42 +61,6 @@ const createPlaceSchema = zod.object({
   }),
 });
 
-async function uploadImageFile(file: File | null, folder: string): Promise<string | null> {
-  if (!file || file.size === 0 || !file.type.startsWith("image/")) return null;
-  const isR2Configured = Boolean(
-    BUCKET_NAME &&
-    PUBLIC_R2_DOMAIN &&
-    process.env.CLOUDFLARE_ACCOUNT_ID &&
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
-  );
-
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  if (isR2Configured) {
-    try {
-      const rawExt = file.type.split("/")[1] || "jpg";
-      const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-      const fileKey = `${folder}/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
-
-      await r2Client.send(
-        new PutObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: fileKey,
-          Body: buffer,
-          ContentType: file.type,
-        })
-      );
-
-      return `${PUBLIC_R2_DOMAIN}/${fileKey}`;
-    } catch {
-      return `data:${file.type};base64,${buffer.toString("base64")}`;
-    }
-  } else {
-    return `data:${file.type};base64,${buffer.toString("base64")}`;
-  }
-}
-
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -115,9 +72,10 @@ export async function GET(request: Request) {
     const cookieStore = await cookies();
     const token = cookieStore.get("avadi_session")?.value;
     let userId: string | null = null;
+    let session = null;
 
     if (token) {
-      const session = await verifyAuthToken(token);
+      session = await verifyAuthToken(token);
       if (session?.userId) {
         userId = session.userId;
       }
@@ -133,22 +91,19 @@ export async function GET(request: Request) {
         );
       }
       whereClause.ownerId = userId;
+    } else if (statusParam === "APPROVED") {
+      whereClause.status = "APPROVED";
     } else {
-      whereClause.status = statusParam;
+      const admin = await isUserAdmin(session);
+      whereClause.status = admin ? statusParam : "APPROVED";
     }
 
-    if (wardParam) {
-      const wardNum = parseInt(wardParam, 10);
-      if (!isNaN(wardNum)) {
-        whereClause.ward = wardNum;
-      }
+    const wardNum = parseWardParam(wardParam);
+    if (wardNum !== null) {
+      whereClause.ward = wardNum;
     }
 
-    if (
-      categoryParam &&
-      categoryParam !== "All" &&
-      !CLASSIFIED_CATEGORY_FILTERS.has(categoryParam)
-    ) {
+    if (categoryParam && categoryParam !== "All") {
       whereClause.category = categoryParam;
     }
 
@@ -157,16 +112,12 @@ export async function GET(request: Request) {
       orderBy: { createdAt: "desc" },
     });
 
-    const filteredPlaces =
-      categoryParam && CLASSIFIED_CATEGORY_FILTERS.has(categoryParam)
-        ? places.filter((place) => matchesPlaceCategory(place, categoryParam))
-        : places;
-
     return NextResponse.json({
       success: true,
-      data: filteredPlaces,
+      data: places,
     });
-  } catch {
+  } catch (error) {
+    console.error("GET /api/explore-places error:", error);
     return NextResponse.json(
       { success: false, message: "Unable to fetch explore places." },
       { status: 500 }
@@ -313,22 +264,21 @@ export async function POST(request: Request) {
       );
     }
 
-    const finalImageUrl = await uploadImageFile(rawImage, "explore-places");
-    if (!finalImageUrl) {
+    const uploadedCover = await uploadPublicImageFile(rawImage, "explore-places");
+    if (uploadedCover.error || !uploadedCover.url) {
       return NextResponse.json(
-        { success: false, message: "Failed to process cover image. Please try again." },
+        { success: false, message: uploadedCover.error || "Failed to process cover image. Please try again." },
         { status: 400 }
       );
     }
+    const finalImageUrl = uploadedCover.url;
 
     // Process optional additional images (up to 3 photos)
     const additionalImagesUrls: string[] = [];
-    const additionalFiles = (formData.getAll("additionalImages") as File[]).slice(0, 3);
+    const additionalFiles = formData.getAll("additionalImages").slice(0, 3);
     for (const f of additionalFiles) {
-      if (f && f.size > 0 && f.type.startsWith("image/")) {
-        const uploadedUrl = await uploadImageFile(f, "explore-places/gallery");
-        if (uploadedUrl) additionalImagesUrls.push(uploadedUrl);
-      }
+      const uploadedExtra = await uploadPublicImageFile(f, "explore-places/gallery");
+      if (uploadedExtra.url) additionalImagesUrls.push(uploadedExtra.url);
     }
 
     // Parse JSON arrays safely

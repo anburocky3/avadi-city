@@ -29,6 +29,7 @@ import {
 
 import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
 import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
 import {
   ALL_AVADI_STREETS,
@@ -37,11 +38,12 @@ import {
   getAvadiStreetCoordinates,
 } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
-import "leaflet/dist/leaflet.css";
 
 // Dynamically import MapLocationPicker to avoid SSR issues with Leaflet
 const MapLocationPicker = dynamic(
@@ -320,6 +322,7 @@ export default function JobCreateClient() {
     useState<StreetItem | null>(null);
   const [mapZoom, setMapZoom] = useState(14);
   const [ward, setWard] = useState<number | null>(null);
+  const [wardVerified, setWardVerified] = useState<boolean>(false);
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [address, setAddress] = useState("");
@@ -421,25 +424,32 @@ export default function JobCreateClient() {
     // Invalidate previous selection and coordinates immediately if user alters the text
     if (
       selectedStreetRecord &&
-      query.trim() !== selectedStreetRecord.streetName.trim()
+      query.trim() !==
+        formatLocationWithWard(
+          selectedStreetRecord.streetName,
+          selectedStreetRecord.wardNo,
+          true,
+        )
     ) {
       setSelectedStreetRecord(null);
       setLatitude(null);
       setLongitude(null);
       setWard(null);
+      setWardVerified(false);
     }
 
-    if (!query.trim()) {
+    if (handleCoordAutoInputChange(query)) {
       setStreetResults([]);
       return;
     }
 
-    if (parseCoordinateInput(query).kind !== "none") {
+    const filterQuery = stripWardSuffix(query);
+    if (!filterQuery.trim()) {
       setStreetResults([]);
       return;
     }
 
-    const lowerQuery = query.toLowerCase().trim();
+    const lowerQuery = filterQuery.toLowerCase().trim();
     const prefixMatches: StreetItem[] = [];
     const otherMatches: StreetItem[] = [];
 
@@ -457,8 +467,8 @@ export default function JobCreateClient() {
   };
 
   // Resolve pasted or typed lat/lng coordinates inside the same Area / Street input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(streetQuery);
+  const handleCoordinateSearch = async (rawInput: string = streetQuery) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -497,10 +507,17 @@ export default function JobCreateClient() {
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
-      setStreetQuery(resolved.locationName);
+      setStreetQuery(resolved.displayLocation);
       setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
       setSelectedStreetRecord(resolved.streetRecord);
-      if (!address.trim()) {
+      if (!resolved.wardVerified || !resolved.wardNo) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          location:
+            "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        }));
+      } else if (!address.trim()) {
         setAddress(`${resolved.locationName}, Avadi (Ward ${resolved.wardNo})`);
       }
     } catch (error) {
@@ -514,11 +531,22 @@ export default function JobCreateClient() {
     }
   };
 
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
   const handleSelectStreet = (item: StreetItem) => {
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsResolvingCoords(false);
     setSelectedStreetRecord(item);
-    setStreetQuery(item.streetName);
+    setStreetQuery(formatLocationWithWard(item.streetName, item.wardNo, true));
     setStreetResults([]);
     setWard(item.wardNo);
+    setWardVerified(true);
     setHasSearchedLocation(false);
 
     // Compute distinct, geographically accurate coordinates for this specific street
@@ -535,6 +563,52 @@ export default function JobCreateClient() {
 
     if (fieldErrors.location) {
       setFieldErrors((prev) => ({ ...prev, location: "" }));
+    }
+  };
+
+  // Resolve street/area name & ward whenever marker is dragged, clicked, or set via GPS
+  const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setHasSearchedLocation(false);
+    setMapError(null);
+    setFieldErrors((prev) => (prev.location ? { ...prev, location: "" } : prev));
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.displayLocation);
+      setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      setSelectedStreetRecord(resolved.streetRecord);
+      if (!resolved.wardVerified || !resolved.wardNo) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          location:
+            "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        }));
+      } else if (!address.trim()) {
+        setAddress(`${resolved.locationName}, Avadi (Ward ${resolved.wardNo})`);
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
     }
   };
 
@@ -744,9 +818,10 @@ export default function JobCreateClient() {
       errorKeys.push("details");
     }
 
-    if (!selectedStreetRecord) {
-      errors.location =
-        "Please select a valid Avadi Area or Street from the authoritative municipal list.";
+    if (!selectedStreetRecord || !wardVerified || !ward) {
+      errors.location = !wardVerified && streetQuery.trim()
+        ? "Ward Unverified — please adjust the map pin or select a verified Avadi street."
+        : "Please select a valid Avadi Area or Street from the authoritative municipal list.";
       errorKeys.push("location");
     } else if (
       latitude === null ||
@@ -1936,10 +2011,20 @@ export default function JobCreateClient() {
                         <span>Area / Street Location in Avadi</span>
                         <span className="text-rose-500 font-bold">*</span>
                       </label>
-                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                        {selectedStreetRecord
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          wardVerified && selectedStreetRecord
+                            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800"
+                            : !wardVerified && latitude !== null
+                              ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800"
+                              : "text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+                        }`}
+                      >
+                        {wardVerified && selectedStreetRecord
                           ? `Avadi Ward ${selectedStreetRecord.wardNo} (Auto-derived)`
-                          : "Select from Municipal Records"}
+                          : !wardVerified && latitude !== null
+                            ? "Ward Unverified"
+                            : "Select from Municipal Records"}
                       </span>
                     </div>
 
@@ -1948,7 +2033,10 @@ export default function JobCreateClient() {
                       <div className="relative">
                         <button
                           type="button"
-                          onClick={() => void handleCoordinateSearch()}
+                          onClick={() => {
+                            cancelPendingCoordSearch();
+                            void handleCoordinateSearch();
+                          }}
                           aria-label="Search area or coordinates"
                           className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 hover:text-orange-500 transition cursor-pointer"
                         >
@@ -1965,12 +2053,15 @@ export default function JobCreateClient() {
                           id="street-search-input"
                           type="text"
                           value={streetQuery}
+                          onPaste={markStreetPasted}
+                          onBlur={() => handleCoordAutoInputBlur(streetQuery)}
                           onChange={handleStreetSearch}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
                               e.preventDefault();
                               e.stopPropagation();
-                              void handleCoordinateSearch();
+                              cancelPendingCoordSearch();
+                              void handleCoordinateSearch(e.currentTarget.value);
                             }
                           }}
                           placeholder="Search street, area, or paste coordinates (e.g. 13.1147, 80.1010)..."
@@ -2063,13 +2154,16 @@ export default function JobCreateClient() {
                           defaultLng={longitude ?? defaultMapCenter.lng}
                           zoom={mapZoom}
                           onLocationSelect={(lat, lng) => {
-                            if (selectedStreetRecord) {
-                              setLatitude(lat);
-                              setLongitude(lng);
-                              setMapError(null);
-                            }
+                            setLatitude(lat);
+                            setLongitude(lng);
+                            setMapError(null);
+                            setStreetResults([]);
+                            setHasSearchedLocation(false);
+                            setFieldErrors((prev) =>
+                              prev.location ? { ...prev, location: "" } : prev,
+                            );
                           }}
-                          onReverseGeocode={() => {}}
+                          onReverseGeocode={handleMapReverseGeocode}
                           onError={(msg) => setMapError(msg)}
                         />
                       </div>

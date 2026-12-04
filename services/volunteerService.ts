@@ -1,5 +1,4 @@
 import { Volunteer, VolunteerStatus } from "@/types/volunteer";
-import { seedVolunteers } from "@/data/seed";
 
 const STORAGE_KEY = "avadi_volunteers";
 const DRAFT_KEY = "avadi_volunteer_draft";
@@ -12,19 +11,17 @@ class VolunteerService {
 
   private getStored(): Volunteer[] {
     if (!this.isBrowser()) {
-      return seedVolunteers;
+      return [];
     }
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (!data) {
-        // Initialize with seed data
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(seedVolunteers));
-        return seedVolunteers;
+        return [];
       }
       return JSON.parse(data) as Volunteer[];
     } catch (e) {
       console.error("Failed to read volunteers from localStorage:", e);
-      return seedVolunteers;
+      return [];
     }
   }
 
@@ -41,7 +38,7 @@ class VolunteerService {
    * Syncs volunteer records with MySQL database via /api/volunteers
    */
   public async syncWithDb(): Promise<Volunteer[]> {
-    if (!this.isBrowser()) return this.getStored();
+    if (!this.isBrowser()) return [];
     try {
       const res = await fetch(`/api/volunteers?_t=${Date.now()}`, {
         cache: "no-store",
@@ -58,7 +55,7 @@ class VolunteerService {
         }
       }
     } catch (e) {
-      console.warn("Could not sync volunteers with database, using local cache:", e);
+      console.warn("Could not sync volunteers with database:", e);
     }
     return this.getStored();
   }

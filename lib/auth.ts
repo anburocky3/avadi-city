@@ -37,15 +37,47 @@ export async function verifyAuthToken(
 // ---------------------------------------------------------------------
 export interface ResetTokenPayload {
   email: string;
-  purpose: "password-reset";
+  purpose: "password-reset" | "password-reset-pending";
   pendingPasswordHash?: string;
+}
+
+export async function signPendingResetToken(
+  email: string,
+  pendingPasswordHash?: string,
+): Promise<string> {
+  const payload: Record<string, string> = {
+    email,
+    purpose: "password-reset-pending",
+  };
+  if (pendingPasswordHash) {
+    payload.pendingPasswordHash = pendingPasswordHash;
+  }
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("10m")
+    .sign(SECRET_KEY);
+}
+
+export async function verifyPendingResetToken(
+  token: string,
+): Promise<ResetTokenPayload | null> {
+  try {
+    const { payload } = await jwtVerify(token, SECRET_KEY);
+    if (payload.purpose !== "password-reset-pending" || !payload.email) {
+      return null;
+    }
+    return payload as unknown as ResetTokenPayload;
+  } catch {
+    return null;
+  }
 }
 
 export async function signResetToken(
   email: string,
   pendingPasswordHash?: string,
 ): Promise<string> {
-  const payload: Record<string, any> = { email, purpose: "password-reset" };
+  const payload: Record<string, string> = { email, purpose: "password-reset" };
   if (pendingPasswordHash) {
     payload.pendingPasswordHash = pendingPasswordHash;
   }
@@ -68,28 +100,58 @@ export async function verifyResetToken(
   }
 }
 
+export async function signOnboardingToken(email: string): Promise<string> {
+  return new SignJWT({ email, purpose: "onboarding-verified" })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("30m")
+    .sign(SECRET_KEY);
+}
+
+export async function verifyOnboardingToken(
+  token: string,
+): Promise<{ email: string } | null> {
+  try {
+    const { payload } = await jwtVerify(token, SECRET_KEY);
+    if (
+      payload.purpose !== "onboarding-verified" ||
+      typeof payload.email !== "string"
+    ) {
+      return null;
+    }
+    return { email: payload.email };
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------
-// Admin Authorization verification
+// Admin Authorization verification (JWT-verified session + admins table/allowlist only)
 // ---------------------------------------------------------------------
 export async function isUserAdmin(
   session: { userId?: string; email?: string } | null,
 ): Promise<boolean> {
-  try {
-    const { cookies } = await import("next/headers");
-    const cookieStore = await cookies();
-    const adminSession =
-      cookieStore.get("admin_session")?.value ||
-      cookieStore.get("admin_token")?.value;
-    if (adminSession) {
-      return true;
+  let verifiedSession = session;
+
+  // Accept dedicated admin cookies ONLY if they carry a valid signed JWT
+  if (!verifiedSession) {
+    try {
+      const { cookies } = await import("next/headers");
+      const cookieStore = await cookies();
+      const adminToken =
+        cookieStore.get("admin_session")?.value ||
+        cookieStore.get("admin_token")?.value;
+      if (adminToken) {
+        verifiedSession = await verifyAuthToken(adminToken);
+      }
+    } catch {
+      // Cookie store unavailable
     }
-  } catch {
-    // ignore
   }
 
-  if (!session) return false;
+  if (!verifiedSession) return false;
 
-  const email = session.email?.trim().toLowerCase();
+  const email = verifiedSession.email?.trim().toLowerCase();
 
   if (email === "admin@avadi.city" || email?.endsWith("@avadi.city")) {
     return true;
@@ -100,7 +162,7 @@ export async function isUserAdmin(
     const adminRows = (await prisma.$queryRawUnsafe(
       `SELECT id FROM admins WHERE LOWER(email) = LOWER(?) OR id = ? LIMIT 1`,
       email || "",
-      session.userId || "",
+      verifiedSession.userId || "",
     )) as Array<{ id: string }>;
     if (Array.isArray(adminRows) && adminRows.length > 0) {
       return true;

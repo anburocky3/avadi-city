@@ -73,9 +73,9 @@ export function parsePropertySlug(slug: string): {
 }
 
 /**
- * Returns the canonical share path for a property, e.g. "/rental/rent-cly123"
+ * Returns the canonical share path for a property, e.g. "/rentals/rent-cly123"
  */
 export function getPropertySharePath(property: RentalProperty): string {
   const categorySlug = getPropertyCategorySlug(property);
-  return `/rental/${categorySlug}-${property.id}`;
+  return `/rentals/${categorySlug}-${property.id}`;
 }

@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/prisma";
 import { DonationRequest } from "@/types/donation";
-import { seedDonationRequests } from "@/data/seed";
 
 export function mapPrismaDonationToDonation(d: any): DonationRequest {
   return {
@@ -56,47 +55,9 @@ export async function getDbDonations(): Promise<DonationRequest[]> {
       orderBy: { createdAt: "desc" },
     });
 
-    if (list.length > 0) {
-      return list.map(mapPrismaDonationToDonation);
-    }
-
-    // Auto-seed initial donations into MySQL if table is currently empty
-    for (const sd of seedDonationRequests) {
-      await prisma.donationRequest.create({
-        data: {
-          displayId: sd.id,
-          userId: null,
-          createdByName: sd.createdByName || null,
-          type: sd.type,
-          urgency: sd.urgency,
-          title: sd.title,
-          description: sd.description || null,
-          ward: sd.ward,
-          address: sd.address,
-          lat: sd.lat || null,
-          lng: sd.lng || null,
-          beneficiary: sd.beneficiary,
-          items: (sd.items as any) || [],
-          target: (sd.target as any) || null,
-          requiredBy: sd.requiredBy || null,
-          contactName: sd.contact.name,
-          contactPhone: sd.contact.phone,
-          contactWhatsapp: sd.contact.whatsapp,
-          images: (sd.images as any) || [],
-          organisation: (sd.organisation as any) || null,
-          supportingProof: sd.supportingProof || null,
-          status: sd.status,
-        },
-      });
-    }
-
-    const seeded = await prisma.donationRequest.findMany({
-      include: { reports: true },
-      orderBy: { createdAt: "desc" },
-    });
-    return seeded.map(mapPrismaDonationToDonation);
+    return list.map(mapPrismaDonationToDonation);
   } catch (error) {
     console.error("Database query failed in getDbDonations:", error);
-    return seedDonationRequests;
+    throw error;
   }
 }
