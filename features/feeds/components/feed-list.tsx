@@ -164,6 +164,7 @@ export const FeedList: React.FC = () => {
     addFeed,
     addCommentToFeed,
     isLoadingFeeds,
+    isFeedsError,
     likeFeed,
     refreshFeeds,
   } = useFeeds(authUser, isAuthenticated);
@@ -1192,9 +1193,23 @@ export const FeedList: React.FC = () => {
       </div>
 
       {/* 3. Feed Display Area */}
-      <AnimatePresence mode="wait">
-        {paginatedFeeds.length > 0 ? (
-          <div className="space-y-4 mb-10">
+      {isLoadingFeeds ? (
+        <div className="p-8 text-center">
+          <Loader2 size={24} className="animate-spin text-orange-500 mx-auto" />
+        </div>
+      ) : isFeedsError ? (
+        <EmptyState
+          icon={ShieldAlert}
+          title="Unable to Load Community Feeds"
+          description="There was a temporary problem loading feeds from the database. Please try again."
+          actionText="Retry"
+          onAction={() => {
+            void refreshFeeds();
+          }}
+        />
+      ) : paginatedFeeds.length > 0 ? (
+        <div className="space-y-4 mb-10">
+          <AnimatePresence>
             {paginatedFeeds.map((feed) => {
               if (feed.category === "complaint" || feed.complaint) {
                 const formattedFeedProps = {
@@ -1603,26 +1618,26 @@ export const FeedList: React.FC = () => {
                 </motion.div>
               );
             })}
+          </AnimatePresence>
 
-            {filteredFeeds.length > visibleCount && (
-              <button
-                onClick={() => setVisibleCount((prev) => prev + 6)}
-                className="w-full py-3.5 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-black uppercase tracking-wider rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 transition cursor-pointer text-center shadow-xs"
-              >
-                Load More Feeds
-              </button>
-            )}
-          </div>
-        ) : (
-          <EmptyState
-            icon={Compass}
-            title={`No feeds in Ward ${activeWard.id} yet`}
-            description="Be the first one to share updates or ask queries!"
-            actionText="Create First Feed"
-            onAction={() => router.push("/feed/create")}
-          />
-        )}
-      </AnimatePresence>
+          {filteredFeeds.length > visibleCount && (
+            <button
+              onClick={() => setVisibleCount((prev) => prev + 6)}
+              className="w-full py-3.5 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-black uppercase tracking-wider rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 transition cursor-pointer text-center shadow-xs"
+            >
+              Load More Feeds
+            </button>
+          )}
+        </div>
+      ) : (
+        <EmptyState
+          icon={Compass}
+          title={`No feeds in Ward ${activeWard.id} yet`}
+          description="Be the first one to share updates or ask queries!"
+          actionText="Create First Feed"
+          onAction={() => router.push("/feed/create")}
+        />
+      )}
 
       {/* 5. CREATE & EDIT FEED MODAL */}
       <Modal

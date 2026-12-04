@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
+import { isUserAdmin } from "@/lib/auth";
+import { getAuthenticatedSession, parseJsonBody, parseWardParam } from "@/lib/api-utils";
 import {
   getDbDonations,
   mapPrismaDonationToDonation,
@@ -46,92 +46,86 @@ export async function GET(request: Request) {
 // POST /api/donations (Create donation request)
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-
-    let sessionUserId = "";
-    let sessionUserName = "";
-    if (token) {
-      const payload = await verifyAuthToken(token);
-      if (payload?.userId) {
-        sessionUserId = payload.userId;
-        sessionUserName = payload.name || "";
-      }
+    const session = await getAuthenticatedSession();
+    if (!session?.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = (await request.json()) as DonationFormData;
-
-    const prospectiveUserId = body.createdBy || sessionUserId;
-    let validUserId: string | null = null;
-    if (prospectiveUserId) {
-      const userExists = await prisma.user.findUnique({
-        where: { id: prospectiveUserId },
-        select: { id: true },
-      });
-      if (userExists) {
-        validUserId = userExists.id;
-      }
+    const body = await parseJsonBody<DonationFormData>(request);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
     }
 
-    // Safely generate next displayId by scanning existing records for max numeric suffix
-    const existing = await prisma.donationRequest.findMany({
-      select: { displayId: true },
+    const isAdmin = await isUserAdmin(session);
+    const userExists = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true, name: true },
     });
-    let maxNum = 0;
-    for (const item of existing) {
-      const match = item.displayId?.match(/AVC-DON-(\d+)/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxNum) maxNum = num;
-      }
+    if (!userExists) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const displayId = `AVC-DON-${String(maxNum + 1).padStart(4, "0")}`;
 
-    const parsedWard = parseInt(String(body.ward || 1).replace(/\D/g, ""), 10) || 1;
+    const parsedWard = parseWardParam(body.ward) ?? 1;
     const authorName =
-      body.createdByName ||
-      (prospectiveUserId !== "user-avadi-citizen" ? prospectiveUserId : null) ||
-      sessionUserName ||
-      body.contact?.name ||
-      "Avadi Citizen";
+      userExists.name || session.name || body.contact?.name || "Avadi Citizen";
+    const safeStatus =
+      isAdmin && typeof body.status === "string" ? body.status : "approved";
 
-    const created = await prisma.donationRequest.create({
-      data: {
-        displayId,
-        userId: validUserId || null,
-        createdByName: authorName,
-        type: body.type || "Charity Need",
-        urgency: body.urgency || "Normal",
-        title: body.title || "Community Assistance Request",
-        description: body.description || null,
-        ward: parsedWard,
-        address: body.address || "Avadi, Chennai",
-        lat: body.lat ? Number(body.lat) : null,
-        lng: body.lng ? Number(body.lng) : null,
-        beneficiary: body.beneficiary || "Individual",
-        items: (body.items as any) || [],
-        target: (body.target as any) || null,
-        requiredBy: body.requiredBy || null,
-        contactName: body.contact?.name || authorName,
-        contactPhone: body.contact?.phone || "",
-        contactWhatsapp: body.contact?.whatsapp || body.contact?.phone || "",
-        images: (body.images as any) || [],
-        organisation: (body.organisation as any) || null,
-        supportingProof: body.supportingProof || null,
-        status: body.status || "approved",
-      },
-      include: {
-        reports: true,
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      const existing = await tx.donationRequest.findMany({
+        select: { displayId: true },
+      });
+      let maxNum = 0;
+      for (const item of existing) {
+        const match = item.displayId?.match(/AVC-DON-(\d+)/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (num > maxNum) maxNum = num;
+        }
+      }
+      const displayId = `AVC-DON-${String(maxNum + 1).padStart(4, "0")}`;
+
+      return tx.donationRequest.create({
+        data: {
+          displayId,
+          userId: userExists.id,
+          createdByName: authorName,
+          type: body.type || "Charity Need",
+          urgency: body.urgency || "Normal",
+          title:
+            typeof body.title === "string" && body.title.trim()
+              ? body.title.trim()
+              : "Community Assistance Request",
+          description: body.description || null,
+          ward: parsedWard,
+          address: body.address || "Avadi, Chennai",
+          lat: body.lat ? Number(body.lat) : null,
+          lng: body.lng ? Number(body.lng) : null,
+          beneficiary: body.beneficiary || "Individual",
+          items: (body.items as any) || [],
+          target: (body.target as any) || null,
+          requiredBy: body.requiredBy || null,
+          contactName: body.contact?.name || authorName,
+          contactPhone: body.contact?.phone || "",
+          contactWhatsapp: body.contact?.whatsapp || body.contact?.phone || "",
+          images: (body.images as any) || [],
+          organisation: (body.organisation as any) || null,
+          supportingProof: body.supportingProof || null,
+          status: safeStatus,
+        },
+        include: {
+          reports: true,
+        },
+      });
     });
 
     return NextResponse.json(mapPrismaDonationToDonation(created), {
       status: 201,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("POST /api/donations error:", error);
     return NextResponse.json(
-      { error: error?.message || "Failed to create donation request" },
+      { error: "Failed to create donation request" },
       { status: 500 },
     );
   }

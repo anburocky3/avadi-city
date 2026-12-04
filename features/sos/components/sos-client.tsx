@@ -118,11 +118,13 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
   // Live Location Share State
   const [locatingStatus, setLocatingStatus] = useState<string | null>(null);
 
-  // Siren Audio Alarm State
+  // Siren Audio Alarm & Timeout State
   const [isSirenActive, setIsSirenActive] = useState<boolean>(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sirenOscRef = useRef<OscillatorNode | null>(null);
   const sirenTimerRef = useRef<number | null>(null);
+  const callTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     register,
@@ -152,7 +154,8 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
     setSelectedCallCard(card);
     trackSosDial(card.title, card.number);
 
-    setTimeout(() => {
+    if (callTimerRef.current) clearTimeout(callTimerRef.current);
+    callTimerRef.current = setTimeout(() => {
       window.location.href = `tel:${card.number}`;
     }, 1200);
   };
@@ -167,28 +170,40 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
     setShowBroadcastAlert(true);
     reset();
 
-    setTimeout(() => {
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+    alertTimerRef.current = setTimeout(() => {
       setShowBroadcastAlert(false);
     }, 8000);
+  };
+
+  const stopAudioHardware = () => {
+    if (sirenOscRef.current) {
+      try {
+        sirenOscRef.current.stop();
+        sirenOscRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      sirenOscRef.current = null;
+    }
+    if (sirenTimerRef.current) {
+      window.clearInterval(sirenTimerRef.current);
+      sirenTimerRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try {
+        void audioCtxRef.current.close();
+      } catch {
+        // ignore
+      }
+      audioCtxRef.current = null;
+    }
   };
 
   // --- AUDIO SIREN SYNTHESIZER ---
   const toggleSirenAlarm = () => {
     if (isSirenActive) {
-      // Stop siren
-      if (sirenOscRef.current) {
-        try {
-          sirenOscRef.current.stop();
-          sirenOscRef.current.disconnect();
-        } catch {
-          // ignore
-        }
-        sirenOscRef.current = null;
-      }
-      if (sirenTimerRef.current) {
-        window.clearInterval(sirenTimerRef.current);
-        sirenTimerRef.current = null;
-      }
+      stopAudioHardware();
       setIsSirenActive(false);
     } else {
       // Start siren using Web Audio API
@@ -233,16 +248,9 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
 
   useEffect(() => {
     return () => {
-      if (sirenOscRef.current) {
-        try {
-          sirenOscRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      if (sirenTimerRef.current) {
-        clearInterval(sirenTimerRef.current);
-      }
+      stopAudioHardware();
+      if (callTimerRef.current) clearTimeout(callTimerRef.current);
+      if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
     };
   }, []);
 

@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useRef, ChangeEvent } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useForm, SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
-import "leaflet/dist/leaflet.css";
 
 import {
   MapPin,
@@ -38,15 +38,28 @@ import { toast } from "@/utils/toast";
 import {
   ALL_AVADI_STREETS,
   getAvadiStreetCoordinates,
-  reverseGeocodeAvadi,
   detectAvadiWard,
 } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
-import MapLocationPicker from "../../../components/ui/MapLocationPicker";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
+
+const MapLocationPicker = dynamic(
+  () => import("@/components/ui/MapLocationPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-64 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400">
+        Loading map...
+      </div>
+    ),
+  },
+);
 
 // --- RICH CATEGORY & GCC DATA MAPPING ---
 export const RICH_CIVIC_CATEGORIES = [
@@ -285,6 +298,7 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
     string | null
   >(null);
   const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
+  const [wardVerified, setWardVerified] = useState<boolean>(true);
   const [coordError, setCoordError] = useState<string | null>(null);
   const coordAbortRef = useRef<AbortController | null>(null);
   const coordRequestIdRef = useRef(0);
@@ -312,9 +326,17 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
     scrollToModalTop();
   }, [reportStep, selectedGroup]);
 
+  const imagePreviewsRef = useRef<string[]>([]);
+  useEffect(() => {
+    imagePreviewsRef.current = imagePreviews;
+  }, [imagePreviews]);
+
   useEffect(() => {
     return () => {
       coordAbortRef.current?.abort();
+      imagePreviewsRef.current.forEach((url) => {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      });
     };
   }, []);
 
@@ -341,6 +363,13 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
   const watchSubCategory = watch("subCategory");
   const watchStreetName = watch("streetName");
 
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
   // Auto-draft title and description only when first entering Step 2,
   // unless the user has already manually edited them.
   const hasAutoDrafted = useRef(false);
@@ -352,7 +381,8 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
       newLocation === "Selected Location"
     )
       return;
-    const cleanLoc = newLocation.trim();
+    const cleanLoc = stripWardSuffix(newLocation);
+    if (!cleanLoc) return;
 
     if (!userEditedTitle) {
       setValue(
@@ -436,12 +466,27 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
 
   const handleRemoveImage = (index: number) => {
     setImageFiles((prev) => prev.filter((_, i) => i !== index));
-    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
+    setImagePreviews((prev) => {
+      const removedUrl = prev[index];
+      if (removedUrl && removedUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(removedUrl);
+      }
+      return prev.filter((_, i) => i !== index);
+    });
   };
 
   const handleSelectStreet = (street: any) => {
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsReverseGeocoding(false);
     setSelectedStreetItem(street);
-    setValue("streetName", street.streetName, { shouldValidate: true });
+    setWardVerified(true);
+    setCoordError(null);
+    setValue(
+      "streetName",
+      formatLocationWithWard(street.streetName, street.wardNo, true),
+      { shouldValidate: true },
+    );
     setStreetResults([]);
 
     // Auto-select the ward based on the street's ward number
@@ -456,41 +501,63 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
       setValue("lng", coords.lng);
       setMapCoords({ lat: coords.lat, lng: coords.lng });
     }
-    setReverseGeocodedAddress(street.streetName);
+    const formatted = formatLocationWithWard(
+      street.streetName,
+      street.wardNo,
+      true,
+    );
+    setReverseGeocodedAddress(formatted);
     updateLocationInForm(street.streetName);
   };
 
-  // Reverse-geocode when map marker is placed or dragged
+  // Reverse-geocode when map marker is placed, dragged, or set via GPS
   const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
     setIsReverseGeocoding(true);
+    setStreetResults([]);
+    setCoordError(null);
+
     try {
-      const result = await reverseGeocodeAvadi(lat, lng);
-      const locName = result.address || result.streetName;
-      if (result.streetName) {
-        setReverseGeocodedAddress(locName);
-        // Auto-fill the street name if the user hasn't selected a specific street
-        if (!selectedStreetItem) {
-          setValue("streetName", result.streetName, { shouldValidate: true });
-        }
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
       }
-      if (locName) {
-        updateLocationInForm(locName);
+      setValue("streetName", resolved.displayLocation, { shouldValidate: true });
+      setReverseGeocodedAddress(resolved.displayLocation);
+      setSelectedStreetItem(resolved.streetRecord);
+      setWardVerified(resolved.wardVerified);
+      if (resolved.wardVerified && resolved.wardNo) {
+        selectWard(resolved.wardNo);
+        setCoordError(null);
+      } else {
+        setCoordError(
+          "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        );
       }
-      // Auto-select ward detected from coordinates/address
-      if (result.wardNo) {
-        selectWard(result.wardNo);
+      updateLocationInForm(resolved.locationName);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
       }
-    } catch {
-      // Silently fail reverse geocoding — it's a convenience feature
       setReverseGeocodedAddress(null);
     } finally {
-      setIsReverseGeocoding(false);
+      if (requestId === coordRequestIdRef.current) {
+        setIsReverseGeocoding(false);
+      }
     }
   };
 
   // Resolve pasted or typed lat/lng coordinates inside Street Name & Landmark input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(watchStreetName || "");
+  const handleCoordinateSearch = async (rawInput?: string) => {
+    const parsed = parseCoordinateInput(rawInput ?? watchStreetName ?? "");
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -528,10 +595,18 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
-      setValue("streetName", resolved.locationName, { shouldValidate: true });
-      setReverseGeocodedAddress(resolved.locationName);
+      setValue("streetName", resolved.displayLocation, { shouldValidate: true });
+      setReverseGeocodedAddress(resolved.displayLocation);
       setSelectedStreetItem(resolved.streetRecord);
-      selectWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      if (resolved.wardVerified && resolved.wardNo) {
+        selectWard(resolved.wardNo);
+        setCoordError(null);
+      } else {
+        setCoordError(
+          "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        );
+      }
       updateLocationInForm(resolved.locationName);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -546,6 +621,12 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
 
   const handleReportSubmit: SubmitHandler<ComplaintFormData> = async (data) => {
     if (isSubmitting) return;
+    if (!wardVerified) {
+      toast.error(
+        "Ward Unverified — please select a verified Avadi street or adjust the map pin.",
+      );
+      return;
+    }
     if (mapError || imageFiles.length === 0) return;
 
     setIsSubmitting(true);
@@ -557,12 +638,12 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
       const uniqueNumber = Math.floor(100000 + Math.random() * 900000);
       const generatedIssueId = `AVD-${new Date().getFullYear()}-${uniqueNumber}`;
 
+      const cleanInputStreet = stripWardSuffix(data.streetName || "");
       const finalStreetName =
-        data.streetName &&
-        data.streetName.trim() !== "" &&
-        data.streetName !== "Selected Location"
-          ? data.streetName.trim()
-          : reverseGeocodedAddress ||
+        cleanInputStreet &&
+        cleanInputStreet !== "Selected Location"
+          ? cleanInputStreet
+          : stripWardSuffix(reverseGeocodedAddress || "") ||
             (activeWard.name
               ? `Ward ${activeWard.id} (${activeWard.name})`
               : `Ward ${activeWard.id}, Avadi`);
@@ -889,32 +970,36 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                       type="text"
                       autoComplete="off"
                       placeholder="e.g. Near Pattabiram Railway Station or 13.1147, 80.1010"
+                      onPaste={markStreetPasted}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
                           e.stopPropagation();
-                          void handleCoordinateSearch();
+                          cancelPendingCoordSearch();
+                          void handleCoordinateSearch(e.currentTarget.value);
                         }
                       }}
                       {...register("streetName", {
+                        onBlur: (e) => handleCoordAutoInputBlur(e.target.value),
                         onChange: (e) => {
                           setSelectedStreetItem(null);
                           coordAbortRef.current?.abort();
                           setIsReverseGeocoding(false);
                           if (coordError) setCoordError(null);
                           const val = e.target.value;
-                          if (parseCoordinateInput(val).kind !== "none") {
+                          if (handleCoordAutoInputChange(val)) {
                             setStreetResults([]);
                             return;
                           }
-                          if (val.trim().length < 3) {
+                          const filterVal = stripWardSuffix(val);
+                          if (filterVal.trim().length < 3) {
                             setStreetResults([]);
                             return;
                           }
                           const filtered = ALL_AVADI_STREETS.filter((item) =>
                             item.streetName
                               .toLowerCase()
-                              .includes(val.toLowerCase().trim()),
+                              .includes(filterVal.toLowerCase().trim()),
                           ).slice(0, 15);
                           setStreetResults(filtered);
 
@@ -922,10 +1007,11 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                           const exact = ALL_AVADI_STREETS.find(
                             (s) =>
                               s.streetName.toLowerCase() ===
-                              val.trim().toLowerCase(),
+                              filterVal.trim().toLowerCase(),
                           );
                           if (exact) {
                             setSelectedStreetItem(exact);
+                            setWardVerified(true);
                             if (exact.wardNo) selectWard(exact.wardNo);
                             const coords = getAvadiStreetCoordinates(exact);
                             if (coords) {
@@ -935,12 +1021,10 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                             }
                             updateLocationInForm(exact.streetName);
                           } else {
-                            updateLocationInForm(val);
-                            const detected = detectAvadiWard(val);
-                            if (
-                              detected &&
-                              !detected.matchedReason.startsWith("Default")
-                            ) {
+                            setWardVerified(true);
+                            updateLocationInForm(filterVal);
+                            const detected = detectAvadiWard(filterVal);
+                            if (detected.wardVerified && detected.wardNo) {
                               selectWard(detected.wardNo);
                             }
                           }
@@ -950,7 +1034,10 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                     />
                     <button
                       type="button"
-                      onClick={() => void handleCoordinateSearch()}
+                      onClick={() => {
+                        cancelPendingCoordSearch();
+                        void handleCoordinateSearch();
+                      }}
                       aria-label="Search street or coordinates"
                       className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
                     >
@@ -1009,20 +1096,28 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                       <span className="font-bold">Assigned Ward:</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="font-black text-slate-900 dark:text-white">
-                        Ward {activeWard.id}
-                      </span>
-                      {activeWard.name && (
+                      {wardVerified ? (
                         <>
-                          <span className="text-slate-400">·</span>
-                          <span className="text-slate-600 dark:text-slate-300 font-semibold truncate max-w-44">
-                            {activeWard.name}
+                          <span className="font-black text-slate-900 dark:text-white">
+                            Ward {activeWard.id}
+                          </span>
+                          {activeWard.name && (
+                            <>
+                              <span className="text-slate-400">·</span>
+                              <span className="text-slate-600 dark:text-slate-300 font-semibold truncate max-w-44">
+                                {activeWard.name}
+                              </span>
+                            </>
+                          )}
+                          <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                            Auto-Selected
                           </span>
                         </>
+                      ) : (
+                        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                          Ward Unverified
+                        </span>
                       )}
-                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                        Auto-Selected
-                      </span>
                     </div>
                   </div>
                 </div>
@@ -1041,6 +1136,9 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                       setValue("lat", lat);
                       setValue("lng", lng);
                       setMapCoords({ lat, lng });
+                      setMapError(null);
+                      setCoordError(null);
+                      setStreetResults([]);
                     }}
                     onError={(msg) => setMapError(msg)}
                     onReverseGeocode={handleMapReverseGeocode}

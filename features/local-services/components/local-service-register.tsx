@@ -38,7 +38,6 @@ import {
   LucideIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import imageCompression from "browser-image-compression";
 import { Badge, Modal } from "@/components/shared-components";
 import { WardSelector } from "@/components/ward-selector";
 import { useWard } from "@/context/wardContext";
@@ -48,6 +47,7 @@ import {
   parseCoordinateInput,
   resolveCoordinateLocation,
 } from "@/lib/coordinates";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
 
 // Registration categories with professional SVG icons & color accents (NO EMOJIS)
 export interface ServiceCategoryConfig {
@@ -349,8 +349,10 @@ export function ServiceRegisterClient() {
     description: "",
   });
 
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(regData.streetName || "");
+  const handleCoordinateSearch = async (
+    rawInput: string = regData.streetName || "",
+  ) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -390,11 +392,16 @@ export function ServiceRegisterClient() {
       }
       setRegData((prev) => ({
         ...prev,
-        streetName: resolved.locationName,
+        streetName: resolved.displayLocation,
         address: resolved.locationName,
-        servingWard: resolved.wardNo,
+        servingWard: resolved.wardNo ?? prev.servingWard,
       }));
-      setStreetChoosen(resolved.streetRecord);
+      setStreetChoosen(resolved.streetRecord ?? undefined);
+      if (!resolved.wardVerified) {
+        setRegError(
+          "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street.",
+        );
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -405,6 +412,13 @@ export function ServiceRegisterClient() {
       }
     }
   };
+
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
 
   // Stop camera stream cleanly
   const stopCameraStream = () => {
@@ -1552,6 +1566,8 @@ export function ServiceRegisterClient() {
                     type="search"
                     autoComplete="off"
                     value={regData.streetName}
+                    onPaste={markStreetPasted}
+                    onBlur={() => handleCoordAutoInputBlur(regData.streetName || "")}
                     onChange={(e) => {
                       const val = e.target.value;
                       coordAbortRef.current?.abort();
@@ -1562,7 +1578,7 @@ export function ServiceRegisterClient() {
                         address: val,
                       }));
                       setRegError(null);
-                      if (parseCoordinateInput(val).kind !== "none") {
+                      if (handleCoordAutoInputChange(val)) {
                         setStreetResults([]);
                         return;
                       }
@@ -1586,7 +1602,8 @@ export function ServiceRegisterClient() {
                       if (e.key === "Enter") {
                         e.preventDefault();
                         e.stopPropagation();
-                        void handleCoordinateSearch();
+                        cancelPendingCoordSearch();
+                        void handleCoordinateSearch(e.currentTarget.value);
                       }
                     }}
                     placeholder={
@@ -1598,7 +1615,10 @@ export function ServiceRegisterClient() {
                   />
                   <button
                     type="button"
-                    onClick={() => void handleCoordinateSearch()}
+                    onClick={() => {
+                      cancelPendingCoordSearch();
+                      void handleCoordinateSearch();
+                    }}
                     aria-label="Search serving area or coordinates"
                     className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
                   >

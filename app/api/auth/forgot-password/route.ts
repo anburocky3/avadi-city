@@ -5,11 +5,15 @@ import {
 } from "@/lib/validations/auth";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { signResetToken, verifyResetToken } from "@/lib/auth";
+import { signPendingResetToken } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/api-utils";
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const body = await parseJsonBody<Record<string, unknown>>(req);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
 
     // CASE 1: Resend OTP during verification step
     if (body.resend) {
@@ -22,9 +26,7 @@ export async function POST(req: Request) {
       }
 
       const email = emailValidation.data.email.trim().toLowerCase();
-      const isDevMode =
-        process.env.NODE_ENV !== "production" ||
-        process.env.ENABLE_DEV_OTP === "true";
+      const isDevMode = process.env.NODE_ENV !== "production";
 
       const otp = isDevMode
         ? "1234"
@@ -87,9 +89,7 @@ export async function POST(req: Request) {
       // Hash the pending new password (never stored permanently until OTP verification)
       const pendingPasswordHash = await bcrypt.hash(password, 10);
 
-      const isDevMode =
-        process.env.NODE_ENV !== "production" ||
-        process.env.ENABLE_DEV_OTP === "true";
+      const isDevMode = process.env.NODE_ENV !== "production";
 
       const otp = isDevMode
         ? "1234"
@@ -105,8 +105,8 @@ export async function POST(req: Request) {
 
       console.log(`[DEV ONLY] Password reset OTP for ${email}: ${otp}`);
 
-      // Encode email & pendingPasswordHash in a cryptographically signed reset token
-      const resetToken = await signResetToken(email, pendingPasswordHash);
+      // Encode email & pendingPasswordHash in a pending reset token (only valid at /verify-otp)
+      const resetToken = await signPendingResetToken(email, pendingPasswordHash);
 
       return NextResponse.json(
         {
@@ -130,11 +130,6 @@ export async function POST(req: Request) {
 
     const email = validation.data.email.trim().toLowerCase();
 
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: { email: true },
-    });
-
     return NextResponse.json(
       {
         success: true,
@@ -143,9 +138,10 @@ export async function POST(req: Request) {
       },
       { status: 200 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Forgot Password Error:", error);
-    if (error.message?.includes("pool timeout") || error.code === "P2024") {
+    const errObj = error as { message?: string; code?: string };
+    if (errObj?.message?.includes("pool timeout") || errObj?.code === "P2024") {
       return NextResponse.json(
         {
           error: "Database connection timed out. Please try again in a moment.",

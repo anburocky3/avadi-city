@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   MapPin,
   ThumbsUp,
@@ -17,7 +18,6 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import "leaflet/dist/leaflet.css";
 
 // --- TYPES ---
 export interface FeedPostProps {
@@ -50,76 +50,41 @@ export interface FeedPostProps {
   onShare: (feedId: string) => void;
 }
 
-// --- STATIC FEED MAP COMPONENT ---
+const LazyFeedStaticMap = dynamic(() => import("./feed-static-map"), {
+  ssr: false,
+});
+
+// --- STATIC FEED MAP COMPONENT (lazy-mounted when scrolled into view) ---
 const FeedStaticMap = ({ lat, lng }: { lat: number; lng: number }) => {
-  const mapRef = useRef<HTMLDivElement>(null);
-  const mapInstance = useRef<any>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
-    if (
-      typeof window !== "undefined" &&
-      mapRef.current &&
-      !mapInstance.current
-    ) {
-      const L = require("leaflet");
-
-      delete L.Icon.Default.prototype._getIconUrl;
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl:
-          "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-        iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-        shadowUrl:
-          "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-      });
-
-      const map = L.map(mapRef.current, {
-        zoomControl: false,
-        dragging: false, // Keeps it from panning when scrolling down the feed
-        scrollWheelZoom: false, // Keeps desktop scroll clean
-        doubleClickZoom: false,
-        boxZoom: false,
-        keyboard: false,
-        touchZoom: true, // <-- Enabled pinch-to-zoom for mobile
-        attributionControl: false, // <-- Removes the Leaflet watermark
-      }).setView([lat, lng], 15);
-
-      L.tileLayer(
-        "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-        {},
-      ).addTo(map);
-
-      L.marker([lat, lng]).addTo(map);
-      mapInstance.current = map;
-
-      // FIX: Double-Failsafe to ensure Leaflet renders all tiles properly within CSS Grid
-      const observer = new ResizeObserver(() => {
-        if (mapInstance.current) mapInstance.current.invalidateSize();
-      });
-      observer.observe(mapRef.current);
-
-      // Force recalculation after layout paints
-      setTimeout(() => {
-        if (mapInstance.current) mapInstance.current.invalidateSize();
-      }, 100);
-      setTimeout(() => {
-        if (mapInstance.current) mapInstance.current.invalidateSize();
-      }, 500);
-
-      return () => {
-        observer.disconnect();
-        if (mapInstance.current) {
-          mapInstance.current.remove();
-          mapInstance.current = null;
-        }
-      };
+    const el = containerRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setIsVisible(true);
+      return;
     }
-  }, [lat, lng]);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <div className="absolute inset-0 w-full h-full bg-slate-100 dark:bg-slate-800">
-      <div ref={mapRef} className="w-full h-full z-0" />
-      {/* Read-only overlay to prevent scroll interference */}
-      <div className="absolute inset-0 z-10 bg-transparent" />
+    <div
+      ref={containerRef}
+      className="absolute inset-0 w-full h-full bg-slate-100 dark:bg-slate-800"
+    >
+      {isVisible && <LazyFeedStaticMap lat={lat} lng={lng} />}
     </div>
   );
 };

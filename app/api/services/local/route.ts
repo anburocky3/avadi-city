@@ -1,44 +1,37 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+  getAuthenticatedSession,
+  parseJsonBody,
+  parseSafeBase64RasterImage,
+  parseWardParam,
+} from "@/lib/api-utils";
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-
-    let userId: string | null = null;
-    if (token) {
-      const payload = await verifyAuthToken(token);
-      if (payload?.userId) {
-        // Verify this userId actually exists in the database
-        const existing = await prisma.user.findUnique({
-          where: { id: payload.userId },
-          select: { id: true },
-        });
-        if (existing) {
-          userId = existing.id;
-        }
-      }
-    }
-
-    // If no valid session user exists in DB, fallback to an active user so the foreign key succeeds
-    if (!userId) {
-      const firstUser = await prisma.user.findFirst({ select: { id: true } });
-      userId = firstUser?.id || null;
-    }
-
-    if (!userId) {
+    const session = await getAuthenticatedSession();
+    if (!session?.userId) {
       return NextResponse.json(
-        { error: "No valid user found to associate this registration with." },
-        { status: 400 },
+        { error: "Authentication required to register a service profile." },
+        { status: 401 },
       );
     }
 
-    const body = await request.json();
+    const existingUser = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true },
+    });
+    if (!existingUser) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const userId = existingUser.id;
+
+    const body = await parseJsonBody<Record<string, unknown>>(request);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
 
     const {
       fullName,
@@ -53,29 +46,42 @@ export async function POST(request: Request) {
       visitingCharge,
       description,
       services,
-      serviceRates,
       profilePhoto,
     } = body;
 
-    if (!fullName || !category || !phone) {
+    if (
+      typeof fullName !== "string" ||
+      !fullName.trim() ||
+      typeof category !== "string" ||
+      !category.trim() ||
+      typeof phone !== "string" ||
+      !phone.trim()
+    ) {
       return NextResponse.json(
         { error: "Full Name, Category, and Phone are required." },
         { status: 400 },
       );
     }
 
+    const parsedWard = parseWardParam(servingWard) ?? 14;
+    const cleanStreet = typeof streetName === "string" ? streetName.trim() : "";
+    const cleanAddress = typeof address === "string" ? address.trim() : "";
     const fullAddress =
-      address ||
-      (streetName
-        ? `${streetName}, Ward ${servingWard || 14}`
-        : `Ward ${servingWard || 14}`);
+      cleanAddress ||
+      (cleanStreet
+        ? `${cleanStreet}, Ward ${parsedWard}`
+        : `Ward ${parsedWard}`);
     const hours =
-      startTime && endTime ? `${startTime} - ${endTime}` : undefined;
-    const specialty = Array.isArray(services) ? services.join(", ") : undefined;
+      typeof startTime === "string" && typeof endTime === "string" && startTime && endTime
+        ? `${startTime} - ${endTime}`
+        : undefined;
+    const specialty = Array.isArray(services)
+      ? services.map((s) => String(s)).join(", ")
+      : undefined;
     const rate = visitingCharge ? String(visitingCharge) : undefined;
 
     const fullDescription = [
-      description ? description.trim() : "",
+      typeof description === "string" ? description.trim() : "",
       fullAddress ? `Address: ${fullAddress}` : "",
     ]
       .filter(Boolean)
@@ -83,27 +89,27 @@ export async function POST(request: Request) {
 
     let finalImageUrl: string | null = null;
     if (profilePhoto && typeof profilePhoto === "string") {
-      if (
-        profilePhoto.startsWith("http://") ||
-        profilePhoto.startsWith("https://")
-      ) {
+      if (profilePhoto.startsWith("https://")) {
         finalImageUrl = profilePhoto;
-      } else if (profilePhoto.startsWith("data:image/")) {
+      } else if (profilePhoto.startsWith("data:")) {
+        const parsedImg = parseSafeBase64RasterImage(profilePhoto);
+        if (!parsedImg) {
+          return NextResponse.json(
+            { error: "Profile photo must be a valid JPG, PNG, WebP, or AVIF image (<= 5MB)." },
+            { status: 400 },
+          );
+        }
         try {
-          const base64Data = profilePhoto.split(";base64,").pop();
-          if (base64Data) {
-            const buffer = Buffer.from(base64Data, "base64");
-            const fileKey = `services/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.webp`;
-            await r2Client.send(
-              new PutObjectCommand({
-                Bucket: BUCKET_NAME,
-                Key: fileKey,
-                Body: buffer,
-                ContentType: "image/webp",
-              }),
-            );
-            finalImageUrl = `${PUBLIC_R2_DOMAIN}/${fileKey}`;
-          }
+          const fileKey = `services/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${parsedImg.ext}`;
+          await r2Client.send(
+            new PutObjectCommand({
+              Bucket: BUCKET_NAME,
+              Key: fileKey,
+              Body: parsedImg.buffer,
+              ContentType: parsedImg.mimeType,
+            }),
+          );
+          finalImageUrl = `${PUBLIC_R2_DOMAIN}/${fileKey}`;
         } catch (uploadErr) {
           console.error("Failed to upload profilePhoto to R2:", uploadErr);
         }
@@ -116,11 +122,11 @@ export async function POST(request: Request) {
         name: fullName.trim(),
         category: category.trim(),
         phone: phone.trim(),
-        ward: Number(servingWard) || 14,
+        ward: parsedWard,
         experience: experience ? String(experience) : undefined,
-        hours: hours,
-        specialty: specialty,
-        rate: rate,
+        hours,
+        specialty,
+        rate,
         description: fullDescription || undefined,
         imageUrl: finalImageUrl,
         status: "PENDING",
@@ -129,10 +135,10 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ success: true, serviceWorker }, { status: 201 });
-  } catch (error: any) {
-    console.error("Error creating service worker:", error?.message || error);
+  } catch (error: unknown) {
+    console.error("Error creating service worker:", error);
     return NextResponse.json(
-      { error: error?.message || "Failed to register service worker" },
+      { error: "Failed to register service worker" },
       { status: 500 },
     );
   }
@@ -147,8 +153,9 @@ export async function GET(request: Request) {
     const where: { status: "APPROVED"; ward?: number; category?: string } = {
       status: "APPROVED",
     };
-    if (ward && ward !== "all") {
-      where.ward = Number(ward);
+    const wardNum = parseWardParam(ward);
+    if (wardNum !== null) {
+      where.ward = wardNum;
     }
     if (category && category !== "All") {
       where.category = category;

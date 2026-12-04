@@ -18,9 +18,11 @@ import { StatusBadge } from "@/components/volunteer/StatusBadge";
 import { WardSelector } from "@/components/ward-selector";
 import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
 import {
   validateDonationStep1,
@@ -30,6 +32,7 @@ import {
 } from "@/utils/validators";
 import donationService from "@/services/donationService";
 import toast from "@/utils/toast";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
 import {
   Gift,
   Plus,
@@ -363,6 +366,9 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
   );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [wardVerified, setWardVerified] = useState<boolean>(
+    Boolean(userWard && userWard >= 1 && userWard <= 48),
+  );
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submittedDonation, setSubmittedDonation] =
     useState<DonationRequest | null>(null);
@@ -392,6 +398,19 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
       res = validateDonationStep3(formData);
     }
 
+    if (currentStep === 2 && !wardVerified) {
+      const nextErrors = {
+        ...res.errors,
+        address:
+          "Ward Unverified — please select a verified Avadi street or adjust the map pin.",
+        ward: "Please verify or select the Avadi ward.",
+      };
+      setErrors(nextErrors);
+      toast.error(nextErrors.address);
+      scrollToFirstError(nextErrors);
+      return;
+    }
+
     if (!res.isValid) {
       setErrors(res.errors);
       const firstErrorMessage = Object.values(res.errors)[0];
@@ -413,6 +432,11 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
 
   // Re-pin map to ward centroid
   const handleRepinWard = (targetWard: number) => {
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsResolvingCoords(false);
+    setMapError(null);
+    setWardVerified(true);
     const coords = WARD_CENTROIDS[targetWard] || { lat: 13.1169, lng: 80.0972 };
     setFormData((prev) => ({
       ...prev,
@@ -422,8 +446,10 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
   };
 
   // Resolve pasted or typed lat/lng coordinates inside Locality / Street Area input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(formData.address || "");
+  const handleCoordinateSearch = async (
+    rawInput: string = formData.address || "",
+  ) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -459,10 +485,72 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
+      setWardVerified(resolved.wardVerified);
       setFormData((prev) => ({
         ...prev,
-        address: resolved.locationName,
-        ward: resolved.wardNo,
+        address: resolved.displayLocation,
+        ward: resolved.wardNo ?? prev.ward,
+      }));
+      if (!resolved.wardVerified) {
+        setErrors((prev) => ({
+          ...prev,
+          address:
+            "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+          ward: "Ward could not be verified automatically.",
+        }));
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
+  };
+
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
+  // Reverse-geocode locality/street & ward whenever marker is dragged, clicked, or set via GPS
+  const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setMapError(null);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setWardVerified(resolved.wardVerified);
+      setFormData((prev) => ({
+        ...prev,
+        address: resolved.displayLocation,
+        ward: resolved.wardNo ?? prev.ward,
+      }));
+      setErrors((prev) => ({
+        ...prev,
+        address: resolved.wardVerified
+          ? ""
+          : "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        ward: resolved.wardVerified
+          ? ""
+          : "Ward could not be verified automatically.",
       }));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -563,8 +651,19 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
     const s2 = validateDonationStep2(formData);
     const s3 = validateDonationStep3(formData);
 
-    if (!s1.isValid || !s2.isValid || !s3.isValid) {
-      const allErrors = { ...s1.errors, ...s2.errors, ...s3.errors };
+    if (!s1.isValid || !s2.isValid || !s3.isValid || !wardVerified) {
+      const allErrors = {
+        ...s1.errors,
+        ...s2.errors,
+        ...s3.errors,
+        ...(!wardVerified
+          ? {
+              address:
+                "Ward Unverified — please select a verified Avadi street or adjust the map pin.",
+              ward: "Please verify or select the Avadi ward.",
+            }
+          : {}),
+      };
       setErrors(allErrors);
       // If error belongs to an earlier step, automatically return to that step
       if (!s1.isValid && currentStep !== 1) {
@@ -591,6 +690,7 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
 
       const payload = {
         ...formData,
+        address: stripWardSuffix(formData.address) || formData.address.trim(),
         createdBy: authorUserId,
         createdByName: authorName,
         items: cleanItems,
@@ -1020,6 +1120,8 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                   data-field="address"
                   type="text"
                   value={formData.address}
+                  onPaste={markStreetPasted}
+                  onBlur={() => handleCoordAutoInputBlur(formData.address || "")}
                   onChange={(e) => {
                     const val = e.target.value;
                     setFormData((prev) => ({ ...prev, address: val }));
@@ -1028,18 +1130,19 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                     if (errors.address) {
                       setErrors((prev) => ({ ...prev, address: "" }));
                     }
-                    if (parseCoordinateInput(val).kind !== "none") {
+                    if (handleCoordAutoInputChange(val)) {
                       setStreetResults([]);
                       return;
                     }
-                    if (val.trim().length <= 2) {
+                    const filterVal = stripWardSuffix(val);
+                    if (filterVal.length <= 2) {
                       setStreetResults([]);
                       return;
                     }
                     const filtered = ALL_AVADI_STREETS.filter((item) =>
                       item.streetName
                         .toLowerCase()
-                        .includes(val.toLowerCase().trim()),
+                        .includes(filterVal.toLowerCase()),
                     ).slice(0, 8);
                     setStreetResults(filtered);
                   }}
@@ -1047,7 +1150,8 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                     if (e.key === "Enter") {
                       e.preventDefault();
                       e.stopPropagation();
-                      void handleCoordinateSearch();
+                      cancelPendingCoordSearch();
+                      void handleCoordinateSearch(e.currentTarget.value);
                     }
                   }}
                   placeholder="e.g. Kamaraj Nagar, Gandhi Road, or 13.1147, 80.1010..."
@@ -1059,7 +1163,10 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => void handleCoordinateSearch()}
+                  onClick={() => {
+                    cancelPendingCoordSearch();
+                    void handleCoordinateSearch();
+                  }}
                   aria-label="Search area or coordinates"
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
                 >
@@ -1088,14 +1195,21 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                     {streetResults.map((street, idx) => (
                       <li
                         key={`${street.streetName}-${street.wardNo}-${idx}`}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
+                          setWardVerified(true);
                           setFormData((prev) => ({
                             ...prev,
-                            address: street.streetName,
+                            address: formatLocationWithWard(
+                              street.streetName,
+                              street.wardNo,
+                              true,
+                            ),
                             ward: street.wardNo,
                           }));
                           handleRepinWard(street.wardNo);
                           setStreetResults([]);
+                          setErrors((prev) => ({ ...prev, address: "", ward: "" }));
                         }}
                         className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-orange-500/10 hover:text-primary cursor-pointer flex items-center justify-between"
                       >
@@ -1132,8 +1246,14 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                 } hover:bg-slate-100 dark:hover:bg-slate-800/80 transition flex items-center justify-between cursor-pointer group shadow-2xs`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-black text-xs shrink-0">
-                    W{formData.ward}
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0 ${
+                      wardVerified
+                        ? "bg-primary/10 text-primary"
+                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    {wardVerified ? `W${formData.ward}` : "?"}
                   </div>
                   <div className="min-w-0">
                     <span className="font-extrabold text-slate-900 dark:text-slate-100 block text-xs truncate">
@@ -1142,7 +1262,9 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                         : "Select street / ward"}
                     </span>
                     <span className="text-[10px] text-slate-400 block truncate">
-                      Search street or select ward
+                      {wardVerified
+                        ? "Search street or select ward"
+                        : "Ward Unverified — search street or adjust pin"}
                     </span>
                   </div>
                 </div>
@@ -1187,7 +1309,14 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                   onLocationSelect={(lat, lng) => {
                     setFormData((prev) => ({ ...prev, lat, lng }));
                     setMapError(null);
+                    setStreetResults([]);
+                    setErrors((prev) =>
+                      prev.address || prev.ward
+                        ? { ...prev, address: "", ward: "" }
+                        : prev,
+                    );
                   }}
+                  onReverseGeocode={handleMapReverseGeocode}
                   onError={(msg) => setMapError(msg)}
                 />
               </div>

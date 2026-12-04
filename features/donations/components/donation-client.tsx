@@ -1,20 +1,19 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { ShieldAlert, HeartHandshake } from "lucide-react";
 import { useWard } from "@/context/wardContext";
 
-// Services & Seed data
+// Services & Types
 import donationService from "@/services/donationService";
-
-// Types
 import { DonationRequest } from "@/types/donation";
 
 // Components
+import { EmptyState, SkeletonLoader } from "@/components/shared-components";
 import { DonationFeed } from "@/components/donation/DonationFeed";
 import { CreateDonationModal } from "@/components/donation/CreateDonationModal";
-import { getDbDonations } from "@/lib/donation-db";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 
 // Re-export for page.tsx compatibility
@@ -26,9 +25,9 @@ export const DonationClient = () => {
   const { activeWard } = useWard();
   const { authUser } = useAuth();
 
-  const [donationsList, setDonationsList] = useState<DonationRequest[]>(() => {
-    return donationService.list();
-  });
+  const [donationsList, setDonationsList] = useState<DonationRequest[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [hasLoadError, setHasLoadError] = useState<boolean>(false);
 
   // Donation Modal State
   const [isCreateDonationOpen, setIsCreateDonationOpen] =
@@ -36,22 +35,42 @@ export const DonationClient = () => {
   const [editingDonation, setEditingDonation] =
     useState<DonationRequest | null>(null);
 
-  // Sync with MySQL database on mount
-  useEffect(() => {
-    donationService.syncWithDb().then((data) => {
-      if (data && data.length > 0) setDonationsList(data);
-    });
-  }, []);
-
-  const refreshDonations = async () => {
-    setDonationsList(donationService.list());
+  const refreshDonations = useCallback(async () => {
+    setIsLoading(true);
+    setHasLoadError(false);
     try {
       const data = await donationService.syncWithDb();
-      if (data && data.length > 0) {
+      setDonationsList(data);
+    } catch (err) {
+      console.error("Failed to load donations from database:", err);
+      setHasLoadError(true);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  // Sync with MySQL database on mount
+  useEffect(() => {
+    let active = true;
+    donationService
+      .syncWithDb()
+      .then((data) => {
+        if (!active) return;
         setDonationsList(data);
-      }
-    } catch {}
-  };
+        setHasLoadError(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error("Failed to load donations from database:", err);
+        setHasLoadError(true);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="p-4 md:p-6 max-w-3xl mx-auto md:max-w-full space-y-6">
@@ -80,22 +99,44 @@ export const DonationClient = () => {
 
       {/* DONATION REQUESTS FEED */}
       <div className="space-y-6">
-        <DonationFeed
-          requests={donationsList}
-          currentUserId={authUser?.id || "user-avadi-citizen"}
-          authUser={authUser}
-          onCreateNew={() => {
-            router.push("/donations/request");
-          }}
-          onEdit={(req) => {
-            router.push(
-              `/donations/request?edit=${encodeURIComponent(req.id)}`,
-            );
-          }}
-          onRequestUpdated={(updatedList) => {
-            setDonationsList(updatedList);
-          }}
-        />
+        {isLoading ? (
+          <SkeletonLoader type="card" count={2} />
+        ) : hasLoadError ? (
+          <EmptyState
+            icon={ShieldAlert}
+            title="Unable to Load Donation Requests"
+            description="There was a temporary problem loading donation requests from the database. Please try again."
+            actionText="Retry"
+            onAction={() => {
+              void refreshDonations();
+            }}
+          />
+        ) : donationsList.length === 0 ? (
+          <EmptyState
+            icon={HeartHandshake}
+            title="No Donation Requests Yet"
+            description="Genuine community relief and charity requests from Avadi residents will appear here once submitted."
+            actionText="+ Request Donation"
+            onAction={() => router.push("/donations/request")}
+          />
+        ) : (
+          <DonationFeed
+            requests={donationsList}
+            currentUserId={authUser?.id || "user-avadi-citizen"}
+            authUser={authUser}
+            onCreateNew={() => {
+              router.push("/donations/request");
+            }}
+            onEdit={(req) => {
+              router.push(
+                `/donations/request?edit=${encodeURIComponent(req.id)}`,
+              );
+            }}
+            onRequestUpdated={(updatedList) => {
+              setDonationsList(updatedList);
+            }}
+          />
+        )}
 
         {/* Create / Edit Donation Modal */}
         <CreateDonationModal

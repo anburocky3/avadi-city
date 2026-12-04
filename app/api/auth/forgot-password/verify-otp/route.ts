@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { forgotPasswordOtpSchema } from "@/lib/validations/auth";
 import { prisma } from "@/lib/prisma";
-import { verifyResetToken } from "@/lib/auth";
+import { verifyPendingResetToken } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/api-utils";
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const body = await parseJsonBody(req);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid request format" }, { status: 400 });
+    }
 
     const validation = forgotPasswordOtpSchema.safeParse(body);
     if (!validation.success) {
@@ -21,8 +25,8 @@ export async function POST(req: Request) {
     const email = validation.data.email.trim().toLowerCase();
     const { otp, resetToken } = validation.data;
 
-    // Verify session resetToken
-    const payload = await verifyResetToken(resetToken);
+    // Verify pending reset session token (issued by /api/auth/forgot-password)
+    const payload = await verifyPendingResetToken(resetToken);
     if (!payload || payload.email !== email) {
       return NextResponse.json(
         {
@@ -83,7 +87,7 @@ export async function POST(req: Request) {
       },
       { status: 200 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Verify Reset OTP Error:", error);
     return NextResponse.json(
       { error: "Internal server error during verification." },

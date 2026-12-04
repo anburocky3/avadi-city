@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
 import * as zod from "zod";
 
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
-import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
+import { parseWardParam, uploadPublicImageFile } from "@/lib/api-utils";
 
 const createHospitalSchema = zod.object({
   name: zod.string().trim().min(2, "Facility Name must be at least 2 characters").max(120),
@@ -53,42 +52,6 @@ const createHospitalSchema = zod.object({
   }),
 });
 
-async function uploadImageFile(file: File | null, folder: string): Promise<string | null> {
-  if (!file || file.size === 0 || !file.type.startsWith("image/")) return null;
-  const isR2Configured = Boolean(
-    BUCKET_NAME &&
-    PUBLIC_R2_DOMAIN &&
-    process.env.CLOUDFLARE_ACCOUNT_ID &&
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
-  );
-
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  if (isR2Configured) {
-    try {
-      const rawExt = file.type.split("/")[1] || "jpg";
-      const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-      const fileKey = `${folder}/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
-
-      await r2Client.send(
-        new PutObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: fileKey,
-          Body: buffer,
-          ContentType: file.type,
-        })
-      );
-
-      return `${PUBLIC_R2_DOMAIN}/${fileKey}`;
-    } catch {
-      return `data:${file.type};base64,${buffer.toString("base64")}`;
-    }
-  } else {
-    return `data:${file.type};base64,${buffer.toString("base64")}`;
-  }
-}
-
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -97,30 +60,31 @@ export async function GET(request: Request) {
     const statusParam = searchParams.get("status") || "APPROVED";
     const myParam = searchParams.get("my");
 
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-    let userId: string | null = null;
-
-    if (token) {
-      const session = await verifyAuthToken(token);
-      if (session?.userId) {
-        userId = session.userId;
-      }
-    }
-
     const whereClause: any = {};
 
-    if (myParam === "true" && userId) {
+    const cookieStore = await cookies();
+    const token = cookieStore.get("avadi_session")?.value;
+    const session = token ? await verifyAuthToken(token) : null;
+    const userId = session?.userId || null;
+
+    if (myParam === "true") {
+      if (!userId) {
+        return NextResponse.json(
+          { success: false, message: "Authentication required to view your facilities." },
+          { status: 401 }
+        );
+      }
       whereClause.ownerId = userId;
+    } else if (statusParam === "APPROVED") {
+      whereClause.status = "APPROVED";
     } else {
-      whereClause.status = statusParam;
+      const admin = await isUserAdmin(session);
+      whereClause.status = admin ? statusParam : "APPROVED";
     }
 
-    if (wardParam) {
-      const wardNum = parseInt(wardParam, 10);
-      if (!isNaN(wardNum) && wardNum >= 1 && wardNum <= 48) {
-        whereClause.ward = wardNum;
-      }
+    const wardNum = parseWardParam(wardParam);
+    if (wardNum !== null) {
+      whereClause.ward = wardNum;
     }
 
     if (categoryParam && categoryParam !== "All") {
@@ -138,9 +102,10 @@ export async function GET(request: Request) {
       count: facilities.length,
       facilities,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error("GET /api/hospitals error:", error);
     return NextResponse.json(
-      { success: false, message: error?.message || "Failed to fetch facilities." },
+      { success: false, message: "Failed to fetch facilities." },
       { status: 500 }
     );
   }
@@ -255,18 +220,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const finalImageUrl = await uploadImageFile(rawImage, "healthcare-facilities");
+    const uploadedMain = await uploadPublicImageFile(rawImage, "healthcare-facilities");
+    if (uploadedMain.error || !uploadedMain.url) {
+      return NextResponse.json(
+        { success: false, message: uploadedMain.error || "Invalid Facility Image." },
+        { status: 400 }
+      );
+    }
+    const finalImageUrl = uploadedMain.url;
 
     // Process Optional Additional Images
-    const rawAdditionalImages = formData.getAll("additionalImages") as File[];
+    const rawAdditionalImages = formData.getAll("additionalImages").slice(0, 5);
     const additionalImageUrls: string[] = [];
 
     for (const addImg of rawAdditionalImages) {
-      if (addImg && addImg.size > 0 && addImg.type.startsWith("image/")) {
-        const uploadedUrl = await uploadImageFile(addImg, "healthcare-facilities/extra");
-        if (uploadedUrl) {
-          additionalImageUrls.push(uploadedUrl);
-        }
+      const uploadedExtra = await uploadPublicImageFile(addImg, "healthcare-facilities/extra");
+      if (uploadedExtra.url) {
+        additionalImageUrls.push(uploadedExtra.url);
       }
     }
 
@@ -415,11 +385,12 @@ export async function POST(request: Request) {
       message: `✅ ${newFacility.name} has been submitted and is waiting for admin review.`,
       facility: newFacility,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    console.error("POST /api/hospitals error:", error);
     return NextResponse.json(
       {
         success: false,
-        message: error?.message || "An unexpected error occurred while submitting facility.",
+        message: "An unexpected error occurred while submitting facility.",
       },
       { status: 500 }
     );

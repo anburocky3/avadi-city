@@ -18,9 +18,7 @@ export async function GET() {
       return NextResponse.json({ message: "Invalid token" }, { status: 401 });
     }
 
-    const isDevMode =
-      process.env.NODE_ENV !== "production" ||
-      process.env.ENABLE_DEV_OTP === "true";
+    const isDevMode = process.env.NODE_ENV !== "production";
 
     let user = null;
     try {
@@ -68,9 +66,10 @@ export async function GET() {
 
     return NextResponse.json({ user }, { status: 200 });
   } catch (error) {
+    console.error("GET /api/auth/me error:", error);
     return NextResponse.json(
       { user: null, message: "Database error" },
-      { status: 200 },
+      { status: 500 },
     );
   }
 }

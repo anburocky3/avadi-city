@@ -1,5 +1,11 @@
-import { getWardName } from "@/data/wards";
-import { reverseGeocodeAvadi, StreetItem } from "@/lib/wards";
+import {
+  detectWardFromPolygons,
+  reverseGeocodeAvadi,
+  StreetItem,
+  WARD_BOUNDARY_POLYGONS,
+  WardBoundaryPolygon,
+  WardDetectionConfidence,
+} from "@/lib/wards";
 
 export type CoordinateParseResult =
   | { kind: "none" }
@@ -8,9 +14,31 @@ export type CoordinateParseResult =
 
 export interface ResolvedCoordinateLocation {
   locationName: string;
-  wardNo: number;
-  streetRecord: StreetItem;
+  displayLocation: string;
+  wardNo: number | null;
+  wardVerified: boolean;
+  confidence: WardDetectionConfidence;
+  matchedReason?: string;
+  streetRecord: StreetItem | null;
   usedFallback: boolean;
+}
+
+const TRAILING_WARD_SUFFIX_RE = /\s*[–-]\s*Ward\s+(?:\d{1,2}|Unverified)\s*$/i;
+
+export function stripWardSuffix(value: string): string {
+  return value.replace(TRAILING_WARD_SUFFIX_RE, "").trim();
+}
+
+export function formatLocationWithWard(
+  locationName: string,
+  wardNo: number | null | undefined,
+  wardVerified: boolean = Boolean(wardNo && wardNo >= 1 && wardNo <= 48),
+): string {
+  const cleanName = stripWardSuffix(locationName) || "Selected Avadi Location";
+  if (wardVerified && wardNo && wardNo >= 1 && wardNo <= 48) {
+    return `${cleanName} – Ward ${wardNo}`;
+  }
+  return `${cleanName} – Ward Unverified`;
 }
 
 export const AVADI_BOUNDS = {
@@ -199,13 +227,15 @@ export function parseCoordinateInput(input: string): CoordinateParseResult {
 }
 
 /**
- * Reverse-geocodes coordinates using the existing `reverseGeocodeAvadi` utility
- * and builds a consistent location name, ward number, and `StreetItem` fallback.
+ * Reverse-geocodes coordinates using `reverseGeocodeAvadi` and authoritative boundary checks,
+ * returning clean location text, dynamic ward detection (or unverified state when not confident),
+ * and formatted display text (`"<Location> – Ward <N>"` or `"<Location> – Ward Unverified"`).
  */
 export async function resolveCoordinateLocation(
   lat: number,
   lng: number,
   signal?: AbortSignal,
+  boundaryPolygons: WardBoundaryPolygon[] = WARD_BOUNDARY_POLYGONS,
 ): Promise<ResolvedCoordinateLocation> {
   const buildStreetItem = (name: string, wardNo: number): StreetItem => ({
     id: `coord-w${wardNo}-${lat.toFixed(5)}-${lng.toFixed(5)}`,
@@ -215,39 +245,114 @@ export async function resolveCoordinateLocation(
   });
 
   try {
-    const detected = await reverseGeocodeAvadi(lat, lng, signal);
+    const detected = await reverseGeocodeAvadi(
+      lat,
+      lng,
+      signal,
+      boundaryPolygons,
+    );
     const wardNo =
-      detected.wardNo >= 1 && detected.wardNo <= 48 ? detected.wardNo : 14;
-    const candidateName = detected.streetName.trim() || detected.address.trim();
+      detected.wardVerified &&
+      detected.wardNo !== null &&
+      detected.wardNo >= 1 &&
+      detected.wardNo <= 48
+        ? detected.wardNo
+        : null;
+    const wardVerified = wardNo !== null;
+    const rawCandidate =
+      stripWardSuffix(detected.streetName.trim()) ||
+      stripWardSuffix(detected.address.trim());
+    const locationName =
+      rawCandidate || `Avadi (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
 
-    if (candidateName) {
-      return {
-        locationName: candidateName,
-        wardNo,
-        streetRecord: buildStreetItem(candidateName, wardNo),
-        usedFallback: false,
-      };
-    }
-
-    const fallbackName = `${getWardName(wardNo)}, Avadi (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
     return {
-      locationName: fallbackName,
+      locationName,
+      displayLocation: formatLocationWithWard(locationName, wardNo, wardVerified),
       wardNo,
-      streetRecord: buildStreetItem(fallbackName, wardNo),
-      usedFallback: true,
+      wardVerified,
+      confidence: detected.confidence,
+      matchedReason: detected.matchedReason,
+      streetRecord: wardNo !== null ? buildStreetItem(locationName, wardNo) : null,
+      usedFallback: !rawCandidate,
     };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error;
     }
 
-    const defaultWard = 14;
+    // Even if Nominatim fails/offline, check authoritative polygons directly before returning unverified
+    const { insideWards, edgeWards } = detectWardFromPolygons(
+      lat,
+      lng,
+      boundaryPolygons,
+    );
+    const polygonCandidates = Array.from(new Set([...insideWards, ...edgeWards]));
+    const polygonWard =
+      polygonCandidates.length === 1 ? polygonCandidates[0] : null;
     const fallbackName = `Avadi (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+
     return {
       locationName: fallbackName,
-      wardNo: defaultWard,
-      streetRecord: buildStreetItem(fallbackName, defaultWard),
+      displayLocation: formatLocationWithWard(
+        fallbackName,
+        polygonWard,
+        polygonWard !== null,
+      ),
+      wardNo: polygonWard,
+      wardVerified: polygonWard !== null,
+      confidence: polygonWard !== null ? "polygon" : "unverified",
+      matchedReason:
+        polygonWard !== null
+          ? `Boundary polygon match (Ward ${polygonWard})`
+          : "Ward could not be verified (reverse-geocoding unavailable)",
+      streetRecord:
+        polygonWard !== null ? buildStreetItem(fallbackName, polygonWard) : null,
       usedFallback: true,
     };
   }
+}
+
+export function shouldAutoTriggerCoordinateSearch(input: string): boolean {
+  const parsed = parseCoordinateInput(input);
+  return parsed.kind === "valid" && isWithinAvadiBounds(parsed.lat, parsed.lng);
+}
+
+/**
+ * Builds a free Google Maps Directions (`api=1`) URL using the place/shop name and area
+ * so Google Maps displays the place and area name rather than raw GPS coordinates.
+ */
+export function buildGoogleMapsDirectionsUrl(options: {
+  name?: string | null;
+  area?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}): string | null {
+  const cleanName = stripWardSuffix((options.name || "").trim());
+  const cleanArea = stripWardSuffix((options.area || "").trim());
+  if (cleanName || cleanArea) {
+    const combinedLower = `${cleanName} ${cleanArea}`.toLowerCase();
+    const hasAvadi = combinedLower.includes("avadi");
+    const parts = [
+      cleanName,
+      cleanArea && !cleanName.toLowerCase().includes(cleanArea.toLowerCase())
+        ? cleanArea
+        : "",
+      !hasAvadi ? "Avadi, Chennai" : "",
+    ].filter(Boolean);
+
+    if (parts.length > 0) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(parts.join(", "))}`;
+    }
+  }
+
+  if (
+    typeof options.latitude === "number" &&
+    Number.isFinite(options.latitude) &&
+    typeof options.longitude === "number" &&
+    Number.isFinite(options.longitude)
+  ) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${options.latitude},${options.longitude}`;
+  }
+
+  return null;
 }

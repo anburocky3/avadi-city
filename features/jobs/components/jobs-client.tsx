@@ -119,6 +119,7 @@ export interface JobsClientProps {
   initialTab?: "explore" | "my-applications" | "my-jobs";
   initialApplications?: UserApplication[];
   initialAppliedCompanies?: string[];
+  hasLoadError?: boolean;
 }
 
 // Job Form Zod Schema
@@ -150,6 +151,7 @@ export const JobsClient: React.FC<JobsClientProps> = ({
   initialTab = "explore",
   initialApplications = [],
   initialAppliedCompanies = [],
+  hasLoadError = false,
 }) => {
   const router = useRouter();
   const t = useTranslations("jobs");
@@ -516,7 +518,15 @@ export const JobsClient: React.FC<JobsClientProps> = ({
 
           {/* Job Listings List */}
           <div className="space-y-4">
-            {filteredJobs.length > 0 ? (
+            {hasLoadError ? (
+              <EmptyState
+                icon={AlertCircle}
+                title="Unable to Load Job Vacancies"
+                description="There was a temporary problem loading job vacancies from the database. Please refresh or try again later."
+                actionText="Refresh Page"
+                onAction={() => window.location.reload()}
+              />
+            ) : filteredJobs.length > 0 ? (
               filteredJobs.map((job) => {
                 const isJustPosted = justPostedIds.includes(job.id);
                 const reqList = job.requirements || [
@@ -679,11 +689,9 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                           />
                           <span>Already Applied</span>
                         </div>
-                      ) : Boolean(
-                          authUser?.id &&
-                          job.ownerId &&
-                          job.ownerId === authUser.id,
-                        ) ? (
+                      ) : authUser?.id &&
+                        job.ownerId &&
+                        job.ownerId === authUser.id ? (
                         <Link
                           href={`/jobs/${job.id}/applicants`}
                           className="col-span-2 py-3 bg-orange-500 hover:bg-orange-600 text-white rounded-2xl text-xs font-black transition flex items-center justify-center space-x-1.5 shadow-md hover:shadow-lg cursor-pointer"

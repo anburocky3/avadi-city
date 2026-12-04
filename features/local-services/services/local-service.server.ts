@@ -1,9 +1,10 @@
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import type { ServiceProvider } from "@/features/local-services/types";
 
-export async function getApprovedLocalServiceProfiles(): Promise<
+export const getApprovedLocalServiceProfiles = cache(async (): Promise<
   ServiceProvider[]
-> {
+> => {
   const profiles = await prisma.localServiceProfile.findMany({
     where: { status: "APPROVED" },
     orderBy: { createdAt: "desc" },
@@ -26,4 +27,4 @@ export async function getApprovedLocalServiceProfiles(): Promise<
       profile.description?.match(/(?:^|\s*\|\s*)Address:\s*(.*)$/)?.[1] ||
       undefined,
   }));
-}
+});

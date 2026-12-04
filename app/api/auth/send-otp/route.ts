@@ -31,10 +31,8 @@ export async function POST(req: Request) {
       );
     }
 
-    // 3. Set default demo OTP "1234" in development, otherwise random 4 digits
-    const isDevMode =
-      process.env.NODE_ENV !== "production" ||
-      process.env.ENABLE_DEV_OTP === "true";
+    // 3. Set default demo OTP "1234" in development only, otherwise random 4 digits
+    const isDevMode = process.env.NODE_ENV !== "production";
 
     const otp = isDevMode
       ? "1234"
@@ -62,9 +60,7 @@ export async function POST(req: Request) {
     );
   } catch (error: any) {
     console.error("Send OTP Error:", error);
-    const isDevMode =
-      process.env.NODE_ENV !== "production" ||
-      process.env.ENABLE_DEV_OTP === "true";
+    const isDevMode = process.env.NODE_ENV !== "production";
 
     if (isDevMode) {
       return NextResponse.json(

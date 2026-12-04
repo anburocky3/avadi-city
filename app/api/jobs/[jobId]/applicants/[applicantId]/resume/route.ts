@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
+import { isSafeRemoteStorageUrl } from "@/lib/api-utils";
 
 export async function GET(
   request: Request,
@@ -90,41 +91,53 @@ export async function GET(
     const dispositionType = isDownload ? "attachment" : "inline";
     const contentDisposition = `${dispositionType}; filename="${encodeURIComponent(fileName)}"`;
 
-    // 4. Handle base64 Data URI
+    // 4. Handle base64 Data URI (PDF only + nosniff)
     if (application.resumeUrl.startsWith("data:")) {
       const commaIdx = application.resumeUrl.indexOf(",");
-      const meta = application.resumeUrl.substring(5, commaIdx);
-      const base64Data = application.resumeUrl.substring(commaIdx + 1);
+      const base64Data = commaIdx > -1 ? application.resumeUrl.substring(commaIdx + 1) : "";
+      if (!application.resumeUrl.startsWith("data:application/pdf")) {
+        return NextResponse.json(
+          { success: false, message: "Invalid resume file format." },
+          { status: 400 },
+        );
+      }
 
-      const mimeType = meta.split(";")[0] || "application/pdf";
       const buffer = Buffer.from(base64Data, "base64");
 
       return new Response(buffer, {
         headers: {
-          "Content-Type": mimeType,
+          "Content-Type": "application/pdf",
           "Content-Disposition": contentDisposition,
           "Content-Length": buffer.length.toString(),
+          "X-Content-Type-Options": "nosniff",
           "Cache-Control": "private, max-age=3600",
         },
       });
     }
 
-    // 5. Handle external or R2 URL: fetch and pipe with authorized headers
+    // 5. Handle external or R2 URL: validate URL safety against SSRF, fetch and pipe cleanly
+    if (!isSafeRemoteStorageUrl(application.resumeUrl)) {
+      return NextResponse.json(
+        { success: false, message: "Unsafe or unsupported resume storage URL." },
+        { status: 400 },
+      );
+    }
+
     try {
       const externalRes = await fetch(application.resumeUrl);
       if (!externalRes.ok) {
         throw new Error(`Failed to fetch file from remote storage: ${externalRes.status}`);
       }
 
-      const contentType = externalRes.headers.get("content-type") || "application/pdf";
       const arrayBuffer = await externalRes.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
 
       return new Response(buffer, {
         headers: {
-          "Content-Type": contentType,
+          "Content-Type": "application/pdf",
           "Content-Disposition": contentDisposition,
           "Content-Length": buffer.length.toString(),
+          "X-Content-Type-Options": "nosniff",
           "Cache-Control": "private, max-age=3600",
         },
       });

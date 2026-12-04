@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
 import * as zod from "zod";
 
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
-import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
+import { parseWardParam, uploadPublicImageFile } from "@/lib/api-utils";
 
 const createJobSchema = zod.object({
   role: zod
@@ -134,45 +133,6 @@ const createJobSchema = zod.object({
   }
 });
 
-async function uploadImageFile(
-  file: File | null,
-  folder: string,
-): Promise<string | null> {
-  if (!file || file.size === 0 || !file.type.startsWith("image/")) return null;
-  const isR2Configured = Boolean(
-    BUCKET_NAME &&
-    PUBLIC_R2_DOMAIN &&
-    process.env.CLOUDFLARE_ACCOUNT_ID &&
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
-  );
-
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  if (isR2Configured) {
-    try {
-      const rawExt = file.type.split("/")[1] || "jpg";
-      const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-      const fileKey = `${folder}/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
-
-      await r2Client.send(
-        new PutObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: fileKey,
-          Body: buffer,
-          ContentType: file.type,
-        }),
-      );
-
-      return `${PUBLIC_R2_DOMAIN}/${fileKey}`;
-    } catch {
-      return `data:${file.type};base64,${buffer.toString("base64")}`;
-    }
-  } else {
-    return `data:${file.type};base64,${buffer.toString("base64")}`;
-  }
-}
-
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -185,9 +145,10 @@ export async function GET(request: Request) {
     const cookieStore = await cookies();
     const token = cookieStore.get("avadi_session")?.value;
     let currentUserId: string | null = null;
+    let session = null;
 
     if (token) {
-      const session = await verifyAuthToken(token);
+      session = await verifyAuthToken(token);
       if (session?.userId) {
         currentUserId = session.userId;
       }
@@ -206,15 +167,16 @@ export async function GET(request: Request) {
         );
       }
       whereClause.ownerId = currentUserId;
+    } else if (statusParam === "APPROVED") {
+      whereClause.status = "APPROVED";
     } else {
-      whereClause.status = statusParam;
+      const admin = await isUserAdmin(session);
+      whereClause.status = admin ? statusParam : "APPROVED";
     }
 
-    if (wardParam) {
-      const wardNum = parseInt(wardParam, 10);
-      if (!isNaN(wardNum)) {
-        whereClause.ward = wardNum;
-      }
+    const wardNum = parseWardParam(wardParam);
+    if (wardNum !== null) {
+      whereClause.ward = wardNum;
     }
 
     if (categoryParam && categoryParam !== "All") {
@@ -394,7 +356,18 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    const finalImageUrl = await uploadImageFile(imageFile, "jobs");
+    const uploadedImg = await uploadPublicImageFile(imageFile, "jobs");
+    if (uploadedImg.error || !uploadedImg.url) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: uploadedImg.error || "Invalid Company Logo or Job Poster image.",
+          errors: { image: [uploadedImg.error || "Invalid Company Logo or Job Poster image."] },
+        },
+        { status: 400 },
+      );
+    }
+    const finalImageUrl = uploadedImg.url;
 
     // 4. Save to Database via Prisma (status="PENDING", ownerId=userId)
     const newJob = await prisma.jobVacancy.create({
@@ -451,13 +424,12 @@ export async function POST(request: Request) {
       data: newJob,
       message: `${valid.role} at ${valid.businessName} has been submitted and is waiting for admin review.`,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to create job vacancy:", error);
     return NextResponse.json(
       {
         success: false,
-        message:
-          error?.message || "Internal server error while saving job vacancy.",
+        message: "Internal server error while saving job vacancy.",
       },
       { status: 500 },
     );

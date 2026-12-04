@@ -59,13 +59,19 @@ export function NotificationProvider({
     queryKey: ["lost-found-claims-owner-notifications"],
     queryFn: () => getClaimNotifications("owner"),
     enabled: isAuthenticated,
-    refetchInterval: 15000,
+    staleTime: 30 * 1000,
+    refetchInterval: 60 * 1000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
   });
   const outgoingQuery = useQuery({
     queryKey: ["lost-found-claims-requester-notifications"],
     queryFn: () => getClaimNotifications("requester"),
     enabled: isAuthenticated,
-    refetchInterval: 15000,
+    staleTime: 30 * 1000,
+    refetchInterval: 60 * 1000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
   });
   const claimMutation = useMutation({
     mutationFn: ({

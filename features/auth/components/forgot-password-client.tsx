@@ -356,8 +356,7 @@ export default function ForgotPasswordClient() {
         {/* Main Content Area */}
         <div className="flex-1 px-6 py-8 flex flex-col justify-center">
           <AnimatePresence mode="wait">
-            {/* STEP 1: ENTER EMAIL */}
-            {step === "email" && (
+            {step === "email" ? (
               <motion.div
                 key="fp-email-step"
                 initial={{ opacity: 0, x: -20 }}
@@ -432,10 +431,7 @@ export default function ForgotPasswordClient() {
                   </p>
                 </div>
               </motion.div>
-            )}
-
-            {/* STEP 2: CREATE NEW PASSWORD & CONFIRM PASSWORD */}
-            {step === "password" && (
+            ) : step === "password" ? (
               <motion.div
                 key="fp-password-step"
                 initial={{ opacity: 0, x: 20 }}
@@ -600,10 +596,7 @@ export default function ForgotPasswordClient() {
                   </div>
                 </form>
               </motion.div>
-            )}
-
-            {/* STEP 3: VERIFY OTP */}
-            {step === "otp" && (
+            ) : step === "otp" ? (
               <motion.div
                 key="fp-otp-step"
                 initial={{ opacity: 0, x: 20 }}
@@ -724,10 +717,7 @@ export default function ForgotPasswordClient() {
                   </div>
                 </form>
               </motion.div>
-            )}
-
-            {/* STEP 4: PASSWORD CHANGED SUCCESSFULLY */}
-            {step === "done" && (
+            ) : (
               <motion.div
                 key="fp-done-step"
                 initial={{ opacity: 0, scale: 0.95 }}

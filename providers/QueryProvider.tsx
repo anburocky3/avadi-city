@@ -16,7 +16,7 @@ export default function QueryProvider({
           queries: {
             staleTime: 60 * 1000, // Data stays fresh for 1 minute without refetching
             gcTime: 5 * 60 * 1000, // Unused cache garbage collected after 5 minutes
-            refetchOnWindowFocus: true, // Refetch when resident returns to the tab
+            refetchOnWindowFocus: false, // Avoid burst SQL refetches when switching tabs
             retry: 1,
           },
         },

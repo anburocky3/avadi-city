@@ -4,7 +4,7 @@ import { verifyAuthToken } from "@/lib/auth";
 import { cookies } from "next/headers";
 import { BUCKET_NAME, PUBLIC_R2_DOMAIN, r2Client } from "@/lib/r2";
 import { DeleteObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { initialPosts } from "@/data/posts";
+import { parseSafeBase64RasterImage, parseWardParam } from "@/lib/api-utils";
 
 // GET /api/feeds
 export async function GET(request: Request) {
@@ -25,9 +25,10 @@ export async function GET(request: Request) {
       }
     }
 
+    const wardNum = parseWardParam(ward);
     const feeds = await prisma.feed.findMany({
       where: {
-        ...(ward && ward !== "all" ? { ward: Number(ward) } : {}),
+        ...(wardNum !== null ? { ward: wardNum } : {}),
         ...(category ? { category: { equals: category } } : {}),
       },
       include: {
@@ -155,34 +156,13 @@ export async function GET(request: Request) {
       return NextResponse.json(formattedFeeds, { status: 200 });
     }
 
-    // Fallback to initial mock posts if DB has no feeds
-    const fallbackFeeds = initialPosts.filter((item: any) => {
-      if (ward && ward !== "all" && String(item.ward) !== String(ward)) {
-        return false;
-      }
-      if (category && item.category?.toLowerCase() !== category.toLowerCase()) {
-        return false;
-      }
-      return true;
-    });
-
-    return NextResponse.json(fallbackFeeds, { status: 200 });
+    return NextResponse.json([], { status: 200 });
   } catch (error: any) {
-    const { searchParams } = new URL(request.url);
-    const ward = searchParams.get("ward");
-    const category = searchParams.get("category");
-
-    const fallbackFeeds = initialPosts.filter((item: any) => {
-      if (ward && ward !== "all" && String(item.ward) !== String(ward)) {
-        return false;
-      }
-      if (category && item.category?.toLowerCase() !== category.toLowerCase()) {
-        return false;
-      }
-      return true;
-    });
-
-    return NextResponse.json(fallbackFeeds, { status: 200 });
+    console.error("GET /api/feeds error:", error);
+    return NextResponse.json(
+      { error: "Failed to load community feeds from database" },
+      { status: 500 },
+    );
   }
 }
 
@@ -229,29 +209,29 @@ export async function POST(request: Request) {
 
     let r2ImageUrl: string | null = null;
 
-    // Convert compressed Base64 Data URL from client into a Buffer and upload to R2
-    if (base64Image && base64Image.startsWith("data:image/")) {
+    // Convert validated Base64 raster Data URL from client into a Buffer and upload to R2
+    if (typeof base64Image === "string" && base64Image.startsWith("data:")) {
+      const parsedImg = parseSafeBase64RasterImage(base64Image);
+      if (!parsedImg) {
+        return NextResponse.json(
+          { message: "Only valid JPG, PNG, WebP, or AVIF images (<= 5MB) are allowed." },
+          { status: 400 },
+        );
+      }
       try {
         if (BUCKET_NAME && process.env.CLOUDFLARE_R2_ACCESS_KEY_ID) {
-          const matches = base64Image.match(
-            /^data:([A-Za-z-+\/]+);base64,(.+)$/,
+          const fileKey = `feeds/ward-${parseWardParam(ward) || 0}/${payload.userId}-${Date.now()}.${parsedImg.ext}`;
+
+          await r2Client.send(
+            new PutObjectCommand({
+              Bucket: BUCKET_NAME,
+              Key: fileKey,
+              Body: parsedImg.buffer,
+              ContentType: parsedImg.mimeType,
+            }),
           );
-          if (matches && matches.length === 3) {
-            const contentType = matches[1];
-            const buffer = Buffer.from(matches[2], "base64");
-            const fileKey = `feeds/ward-${ward || 0}/${payload.userId}-${Date.now()}.webp`;
 
-            await r2Client.send(
-              new PutObjectCommand({
-                Bucket: BUCKET_NAME,
-                Key: fileKey,
-                Body: buffer,
-                ContentType: contentType,
-              }),
-            );
-
-            r2ImageUrl = `${PUBLIC_R2_DOMAIN}/${fileKey}`;
-          }
+          r2ImageUrl = `${PUBLIC_R2_DOMAIN}/${fileKey}`;
         } else {
           r2ImageUrl = base64Image;
         }
@@ -259,7 +239,7 @@ export async function POST(request: Request) {
         console.warn("R2 upload error, falling back to data URL:", uploadErr);
         r2ImageUrl = base64Image;
       }
-    } else if (base64Image) {
+    } else if (typeof base64Image === "string" && base64Image.startsWith("https://")) {
       r2ImageUrl = base64Image;
     }
 

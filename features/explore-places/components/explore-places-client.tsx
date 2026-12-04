@@ -30,7 +30,6 @@ import {
   Badge,
   Modal,
   EmptyState,
-  SkeletonLoader,
 } from "@/components/shared-components";
 import { useTranslations } from "next-intl";
 import { timeAgo } from "@/utils/helper";
@@ -43,8 +42,6 @@ import {
 } from "../types";
 import {
   ACCESSIBILITY_FACILITIES,
-  matchesPlaceCategory,
-  matchesPlaceSearch,
   placeCategories,
   RATING_INTERPRETATIONS,
 } from "../constants/explore-places.data";
@@ -73,7 +70,6 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
   const [isImageLoading, setIsImageLoading] = useState<
     Record<string | number, boolean>
   >({});
-  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Share Place Handler (Native Share with Clipboard fallback)
   const handleSharePlace = async (place: Place, e?: React.MouseEvent) => {
@@ -280,28 +276,45 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
     ? reviewStatsMap[String(selectedPlace.id)]
     : undefined;
 
-  // Initial loader simulation when switching categories
-  useEffect(() => {
-    setIsLoading(true);
-    const timer = setTimeout(() => {
-      setIsLoading(false);
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [selectedCategory]);
-
   const filteredPlaces = useMemo(() => {
     let list = initialPlaces;
 
-    // Category filter with backward-compatibility aliases and classification rules
+    // Category filter with backward-compatibility aliases
     if (selectedCategory !== "All") {
-      list = list.filter((place) =>
-        matchesPlaceCategory(place, selectedCategory),
-      );
+      list = list.filter((place) => {
+        if (place.category === selectedCategory) return true;
+        if (
+          selectedCategory === "Parks & Gardens" &&
+          (place.category === "Parks" || place.category === "Parks & Gardens")
+        )
+          return true;
+        if (
+          selectedCategory === "Parks" &&
+          (place.category === "Parks" || place.category === "Parks & Gardens")
+        )
+          return true;
+        if (
+          selectedCategory === "Historical Places" &&
+          (place.category === "Historical Places" ||
+            place.category === "Famous Spots")
+        )
+          return true;
+        return false;
+      });
     }
 
     // Search query filter
     if (searchQuery.trim()) {
-      list = list.filter((place) => matchesPlaceSearch(place, searchQuery));
+      const q = searchQuery.toLowerCase();
+      list = list.filter(
+        (place) =>
+          place.name.toLowerCase().includes(q) ||
+          place.description.toLowerCase().includes(q) ||
+          place.address.toLowerCase().includes(q) ||
+          (place.category && place.category.toLowerCase().includes(q)) ||
+          (place.activities &&
+            place.activities.some((a) => a.toLowerCase().includes(q))),
+      );
     }
 
     return list;
@@ -390,10 +403,8 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
       )}
 
       {/* Places Grid or Genuinely Empty State / Search Empty State */}
-      <AnimatePresence mode="wait">
-        {isLoading ? (
-          <SkeletonLoader type="card" count={2} />
-        ) : hasError ? (
+      <AnimatePresence>
+        {hasError ? (
           <motion.div
             key="error"
             initial={{ opacity: 0 }}
@@ -480,6 +491,8 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                     <img
                       src={place.imageUrl}
                       alt={place.name}
+                      loading="lazy"
+                      decoding="async"
                       onLoad={() =>
                         setIsImageLoading((prev) => ({
                           ...prev,

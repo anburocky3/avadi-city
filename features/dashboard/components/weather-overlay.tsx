@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Badge, Modal } from "@/components/shared-components";
 import { Check, Clock, CloudRain, CloudSun, CloudFog, Sun } from "lucide-react";
@@ -69,7 +68,10 @@ export default function WeatherOverlay({
   onRainAlertClose,
 }: WeatherOverlayProps) {
   const [showPastHours, setShowPastHours] = useState(false);
-  const [currentHour] = useState(() => new Date().getHours());
+  const [currentHour, setCurrentHour] = useState<number | null>(null);
+  useEffect(() => {
+    setCurrentHour(new Date().getHours());
+  }, []);
   const code = Number(weather?.code);
 
   return (
@@ -150,11 +152,14 @@ export default function WeatherOverlay({
         <div className="space-y-3">
           {weather?.hourly && weather.hourly.length > 0 ? (
             (() => {
-              const hasPastHours = weather.hourly.some(
-                (hour) => hour.rawHour + 3 <= currentHour,
-              );
+              const hasPastHours =
+                currentHour !== null &&
+                weather.hourly.some((hour) => hour.rawHour + 3 <= currentHour);
               const displayHourly = weather.hourly.filter(
-                (hour) => showPastHours || hour.rawHour + 3 > currentHour,
+                (hour) =>
+                  currentHour === null ||
+                  showPastHours ||
+                  hour.rawHour + 3 > currentHour,
               );
 
               return (

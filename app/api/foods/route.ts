@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
 import * as zod from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
-import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { validateFoodImageSelection } from "@/lib/food-images";
+import { parseWardParam, uploadPublicImageFile } from "@/lib/api-utils";
 
 const createFoodSchema = zod.object({
   name: zod.string().trim().min(2, "Shop Name must be at least 2 characters").max(100),
@@ -53,67 +53,18 @@ const createFoodSchema = zod.object({
   }),
 });
 
-async function uploadImageFile(file: File | null, folder: string): Promise<string | null> {
-  if (!file || file.size === 0 || !file.type.startsWith("image/")) return null;
-  const isR2Configured = Boolean(
-    BUCKET_NAME &&
-    PUBLIC_R2_DOMAIN &&
-    process.env.CLOUDFLARE_ACCOUNT_ID &&
-    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
-  );
-
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  if (isR2Configured) {
-    try {
-      const rawExt = file.type.split("/")[1] || "jpg";
-      const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-      const fileKey = `${folder}/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
-
-      await r2Client.send(
-        new PutObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: fileKey,
-          Body: buffer,
-          ContentType: file.type,
-        })
-      );
-
-      return `${PUBLIC_R2_DOMAIN}/${fileKey}`;
-    } catch {
-      return `data:${file.type};base64,${buffer.toString("base64")}`;
-    }
-  } else {
-    return `data:${file.type};base64,${buffer.toString("base64")}`;
-  }
-}
-
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const wardParam = searchParams.get("ward");
 
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-    let userId: string | null = null;
-
-    if (token) {
-      const session = await verifyAuthToken(token);
-      if (session?.userId) {
-        userId = session.userId;
-      }
-    }
-
-    const whereClause: any = {
+    const whereClause: { status: "APPROVED"; ward?: number } = {
       status: "APPROVED",
     };
 
-    if (wardParam) {
-      const wardNum = parseInt(wardParam, 10);
-      if (!isNaN(wardNum)) {
-        whereClause.ward = wardNum;
-      }
+    const wardNum = parseWardParam(wardParam);
+    if (wardNum !== null) {
+      whereClause.ward = wardNum;
     }
 
     const [listings, reviewStats] = await Promise.all([
@@ -153,12 +104,19 @@ export async function GET(request: Request) {
         rating: rev?.rating ?? null,
         reviewCount: rev?.count ?? 0,
         cuisines: meta.cuisines || null,
+        menuCardUrl: meta.menuCardUrl || null,
+        areaLandmark: meta.areaLandmark || null,
+        email: meta.email || null,
+        socialLink: meta.socialLink || null,
         latitude: meta.latitude ?? null,
         longitude: meta.longitude ?? null,
         popularItems: meta.popularItems || [],
         isLateNight: meta.isLateNight || Boolean(listing.closingTime?.toLowerCase().includes("midnight") || listing.closingTime?.toLowerCase().includes("am")),
         lateNightStartTime: meta.lateNightStartTime || null,
         lateNightEndTime: meta.lateNightEndTime || null,
+        lateNightDining: Boolean(meta.lateNightDining),
+        lateNightTakeaway: Boolean(meta.lateNightTakeaway),
+        lateNightDelivery: Boolean(meta.lateNightDelivery),
         homeDelivery: meta.homeDelivery ?? false,
         takeaway: meta.takeaway ?? false,
         dineIn: meta.dineIn ?? true,
@@ -170,7 +128,8 @@ export async function GET(request: Request) {
       data: enrichedListings,
       reviewStats: Object.fromEntries(reviewMap),
     });
-  } catch {
+  } catch (error) {
+    console.error("GET /api/foods error:", error);
     return NextResponse.json(
       { success: false, message: "Unable to fetch food listings." },
       { status: 500 }
@@ -267,26 +226,59 @@ export async function POST(request: Request) {
 
     const valid = parsed.data;
 
-    // 3. Process Required Images (Shop Image & Menu Card Image)
+    // 3. Process Images (Shop Photo Mandatory, Menu Card Image Optional & Distinct)
     const rawImage = formData.get("image") as File | null;
-    const rawMenuCard = formData.get("menuCardImage") as File | null;
+    const rawMenuCardEntry = formData.get("menuCardImage");
+    const rawMenuCard =
+      rawMenuCardEntry instanceof File && rawMenuCardEntry.size > 0
+        ? rawMenuCardEntry
+        : null;
 
-    if (!rawImage || rawImage.size === 0) {
+    const imageValidation = await validateFoodImageSelection(
+      rawImage,
+      rawMenuCard,
+    );
+    if (!imageValidation.valid) {
+      const errorKey =
+        rawImage && rawImage.size > 0 ? "menuCardImage" : "image";
       return NextResponse.json(
-        { success: false, message: "Shop Image is mandatory." },
+        {
+          success: false,
+          message: imageValidation.reason || "Invalid image upload.",
+          errors: { [errorKey]: [imageValidation.reason || "Invalid image upload."] },
+        },
         { status: 400 }
       );
     }
 
-    if (!rawMenuCard || rawMenuCard.size === 0) {
+    const uploadedShopImg = await uploadPublicImageFile(rawImage, "food-shops");
+    if (uploadedShopImg.error || !uploadedShopImg.url) {
       return NextResponse.json(
-        { success: false, message: "Menu Card Image is mandatory." },
+        {
+          success: false,
+          message: uploadedShopImg.error || "Invalid shop image upload.",
+          errors: { image: [uploadedShopImg.error || "Invalid shop image upload."] },
+        },
         { status: 400 }
       );
     }
+    const finalImageUrl = uploadedShopImg.url;
 
-    const finalImageUrl = await uploadImageFile(rawImage, "food-shops");
-    const finalMenuCardUrl = await uploadImageFile(rawMenuCard, "food-menus");
+    let finalMenuCardUrl: string | null = null;
+    if (rawMenuCard) {
+      const uploadedMenu = await uploadPublicImageFile(rawMenuCard, "food-menus");
+      if (uploadedMenu.error) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: uploadedMenu.error,
+            errors: { menuCardImage: [uploadedMenu.error] },
+          },
+          { status: 400 }
+        );
+      }
+      finalMenuCardUrl = uploadedMenu.url;
+    }
 
     // Resolve category, foodType, and description representation
     const finalCategory =
@@ -395,7 +387,8 @@ export async function POST(request: Request) {
       },
       { status: 201 }
     );
-  } catch {
+  } catch (error) {
+    console.error("POST /api/foods error:", error);
     // Return sanitized friendly error message, never expose technical/database details
     return NextResponse.json(
       {

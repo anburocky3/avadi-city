@@ -1,10 +1,31 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { stepOtpSchema } from "@/lib/validations/onboarding";
 import { prisma } from "@/lib/prisma";
+import { signOnboardingToken } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/api-utils";
+
+async function setVerifiedCookie(email: string) {
+  const verifiedToken = await signOnboardingToken(email.trim().toLowerCase());
+  const cookieStore = await cookies();
+  cookieStore.set("avadi_otp_verified", verifiedToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 30 * 60,
+    path: "/",
+  });
+}
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const body = await parseJsonBody(req);
+    if (!body) {
+      return NextResponse.json(
+        { error: "Invalid request format" },
+        { status: 400 },
+      );
+    }
 
     const validation = stepOtpSchema.safeParse(body);
     if (!validation.success) {
@@ -17,13 +38,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email, otp } = validation.data;
+    const email = validation.data.email.trim().toLowerCase();
+    const { otp } = validation.data;
 
-    const isDevMode =
-      process.env.NODE_ENV !== "production" ||
-      process.env.ENABLE_DEV_OTP === "true";
+    const isDevMode = process.env.NODE_ENV !== "production";
 
     if (isDevMode && otp === "1234") {
+      await setVerifiedCookie(email);
       return NextResponse.json(
         { success: true, message: "Email verified successfully." },
         { status: 200 },
@@ -53,12 +74,13 @@ export async function POST(req: Request) {
 
     // Clean up token after successful verification
     await prisma.verificationToken.delete({ where: { id: tokenRecord.id } });
+    await setVerifiedCookie(email);
 
     return NextResponse.json(
       { success: true, message: "Email verified successfully." },
       { status: 200 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Verify OTP Error:", error);
     return NextResponse.json(
       { error: "Internal server error during verification." },

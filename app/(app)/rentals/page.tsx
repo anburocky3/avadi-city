@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 
 import { SkeletonLoader } from "@/components/shared-components";
-import { getRentalListings } from "@/features/rentals/services/rental.service";
+import { getRentalListingsPageData } from "@/features/rentals/services/rental.service";
 import { RentalsClient } from "@/features/rentals/components/rental-client";
 
 export const revalidate = 0;
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RentalsPage() {
-  const rentals = await getRentalListings();
+  const { rentals, hasLoadError } = await getRentalListingsPageData();
 
   return (
     <Suspense
@@ -24,7 +24,7 @@ export default async function RentalsPage() {
         </div>
       }
     >
-      <RentalsClient initialRentals={rentals} />
+      <RentalsClient initialRentals={rentals} hasLoadError={hasLoadError} />
     </Suspense>
   );
 }
