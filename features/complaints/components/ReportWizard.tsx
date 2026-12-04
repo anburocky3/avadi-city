@@ -41,6 +41,11 @@ import {
   reverseGeocodeAvadi,
   detectAvadiWard,
 } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 import MapLocationPicker from "../../../components/ui/MapLocationPicker";
 
 // --- RICH CATEGORY & GCC DATA MAPPING ---
@@ -280,6 +285,9 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
     string | null
   >(null);
   const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
+  const [coordError, setCoordError] = useState<string | null>(null);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
 
   // Need to store actual File objects alongside preview URLs to send to backend
   const [imageFiles, setImageFiles] = useState<File[]>([]);
@@ -303,6 +311,12 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     scrollToModalTop();
   }, [reportStep, selectedGroup]);
+
+  useEffect(() => {
+    return () => {
+      coordAbortRef.current?.abort();
+    };
+  }, []);
 
   const {
     register,
@@ -471,6 +485,62 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
       setReverseGeocodedAddress(null);
     } finally {
       setIsReverseGeocoding(false);
+    }
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside Street Name & Landmark input
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(watchStreetName || "");
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setCoordError(parsed.reason);
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setCoordError(msg);
+      setMapError(msg);
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsReverseGeocoding(true);
+    setCoordError(null);
+    setMapError(null);
+    setStreetResults([]);
+    setValue("lat", parsed.lat);
+    setValue("lng", parsed.lng);
+    setMapCoords({ lat: parsed.lat, lng: parsed.lng });
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setValue("streetName", resolved.locationName, { shouldValidate: true });
+      setReverseGeocodedAddress(resolved.locationName);
+      setSelectedStreetItem(resolved.streetRecord);
+      selectWard(resolved.wardNo);
+      updateLocationInForm(resolved.locationName);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsReverseGeocoding(false);
+      }
     }
   };
 
@@ -814,55 +884,88 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                     </div>{" "}
                     Street Name & Landmark
                   </label>
-                  <input
-                    type="text"
-                    autoComplete="off"
-                    placeholder="e.g. Near Pattabiram Railway Station"
-                    {...register("streetName", {
-                      onChange: (e) => {
-                        setSelectedStreetItem(null);
-                        const val = e.target.value;
-                        if (val.trim().length < 3) {
-                          setStreetResults([]);
-                          return;
+                  <div className="relative">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      placeholder="e.g. Near Pattabiram Railway Station or 13.1147, 80.1010"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleCoordinateSearch();
                         }
-                        const filtered = ALL_AVADI_STREETS.filter((item) =>
-                          item.streetName
-                            .toLowerCase()
-                            .includes(val.toLowerCase().trim()),
-                        ).slice(0, 15);
-                        setStreetResults(filtered);
+                      }}
+                      {...register("streetName", {
+                        onChange: (e) => {
+                          setSelectedStreetItem(null);
+                          coordAbortRef.current?.abort();
+                          setIsReverseGeocoding(false);
+                          if (coordError) setCoordError(null);
+                          const val = e.target.value;
+                          if (parseCoordinateInput(val).kind !== "none") {
+                            setStreetResults([]);
+                            return;
+                          }
+                          if (val.trim().length < 3) {
+                            setStreetResults([]);
+                            return;
+                          }
+                          const filtered = ALL_AVADI_STREETS.filter((item) =>
+                            item.streetName
+                              .toLowerCase()
+                              .includes(val.toLowerCase().trim()),
+                          ).slice(0, 15);
+                          setStreetResults(filtered);
 
-                        // Auto-detect and select ward when searching or typing
-                        const exact = ALL_AVADI_STREETS.find(
-                          (s) =>
-                            s.streetName.toLowerCase() ===
-                            val.trim().toLowerCase(),
-                        );
-                        if (exact) {
-                          setSelectedStreetItem(exact);
-                          if (exact.wardNo) selectWard(exact.wardNo);
-                          const coords = getAvadiStreetCoordinates(exact);
-                          if (coords) {
-                            setValue("lat", coords.lat);
-                            setValue("lng", coords.lng);
-                            setMapCoords({ lat: coords.lat, lng: coords.lng });
+                          // Auto-detect and select ward when searching or typing
+                          const exact = ALL_AVADI_STREETS.find(
+                            (s) =>
+                              s.streetName.toLowerCase() ===
+                              val.trim().toLowerCase(),
+                          );
+                          if (exact) {
+                            setSelectedStreetItem(exact);
+                            if (exact.wardNo) selectWard(exact.wardNo);
+                            const coords = getAvadiStreetCoordinates(exact);
+                            if (coords) {
+                              setValue("lat", coords.lat);
+                              setValue("lng", coords.lng);
+                              setMapCoords({ lat: coords.lat, lng: coords.lng });
+                            }
+                            updateLocationInForm(exact.streetName);
+                          } else {
+                            updateLocationInForm(val);
+                            const detected = detectAvadiWard(val);
+                            if (
+                              detected &&
+                              !detected.matchedReason.startsWith("Default")
+                            ) {
+                              selectWard(detected.wardNo);
+                            }
                           }
-                          updateLocationInForm(exact.streetName);
-                        } else {
-                          updateLocationInForm(val);
-                          const detected = detectAvadiWard(val);
-                          if (
-                            detected &&
-                            !detected.matchedReason.startsWith("Default")
-                          ) {
-                            selectWard(detected.wardNo);
-                          }
-                        }
-                      },
-                    })}
-                    className="w-full px-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  />
+                        },
+                      })}
+                      className="w-full pl-4 pr-10 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCoordinateSearch()}
+                      aria-label="Search street or coordinates"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
+                    >
+                      {isReverseGeocoding ? (
+                        <Loader2 size={16} className="animate-spin text-primary" />
+                      ) : (
+                        <Search size={16} />
+                      )}
+                    </button>
+                  </div>
+                  {coordError && (
+                    <p className="text-xs text-rose-500 font-medium">
+                      {coordError}
+                    </p>
+                  )}
                   <AnimatePresence>
                     {streetResults.length > 0 && (
                       <motion.ul

@@ -45,6 +45,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import imageCompression from "browser-image-compression";
 import { useWard } from "@/context/wardContext";
 import { ALL_AVADI_STREETS } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 import { WardSelector, StreetItem } from "@/components/ward-selector";
 import { Modal } from "@/components/shared-components";
 
@@ -422,6 +427,14 @@ export function RentalsPostClient() {
   const [lngInput, setLngInput] = useState<string>("80.0972");
   const [mapError, setMapError] = useState<string | null>(null);
   const [isGeocoding, setIsGeocoding] = useState<boolean>(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      coordAbortRef.current?.abort();
+    };
+  }, []);
 
   // Approximate fallback centroids for Avadi wards
   const WARD_CENTROIDS: Record<number, { lat: number; lng: number }> = {
@@ -471,6 +484,61 @@ export function RentalsPostClient() {
     46: { lat: 13.094, lng: 80.101 },
     47: { lat: 13.0902, lng: 80.109 },
     48: { lat: 13.085, lng: 80.103 },
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside Property Locality / Street Area input
+  const handleCoordinateSearch = async (rawInput: string = streetName) => {
+    const parsed = parseCoordinateInput(rawInput);
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setMapError(parsed.reason);
+      setFormError(parsed.reason);
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setMapError(msg);
+      setFormError(msg);
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsGeocoding(true);
+    setStreetResults([]);
+    setMapError(null);
+    setFormError(null);
+    setLatitude(parsed.lat);
+    setLongitude(parsed.lng);
+    setLatInput(parsed.lat.toFixed(6));
+    setLngInput(parsed.lng.toFixed(6));
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetName(resolved.locationName);
+      setWard(resolved.wardNo);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsGeocoding(false);
+      }
+    }
   };
 
   const lookupAndPinStreet = async (name: string, wardNumber?: number) => {
@@ -2279,46 +2347,82 @@ export function RentalsPostClient() {
                 </span>
                 <span>Property Locality / Street Area</span>
               </label>
-              <input
-                type="text"
-                value={streetName}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setStreetName(val);
-                  setFormError(null);
-                  if (val.trim().length <= 2) {
-                    setStreetResults([]);
-                    return;
-                  }
-                  const filtered = ALL_AVADI_STREETS.filter((item) =>
-                    item.streetName
-                      .toLowerCase()
-                      .includes(val.toLowerCase().trim()),
-                  ).slice(0, 10);
-                  setStreetResults(filtered);
-                }}
-                onBlur={() => {
-                  if (streetName.trim().length >= 3) {
-                    lookupAndPinStreet(streetName, ward);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    if (streetResults.length > 0) {
-                      const first = streetResults[0];
-                      setStreetName(first.streetName);
-                      setWard(first.wardNo);
+              <div className="relative">
+                <input
+                  type="text"
+                  value={streetName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setStreetName(val);
+                    setFormError(null);
+                    setMapError(null);
+                    coordAbortRef.current?.abort();
+                    setIsGeocoding(false);
+                    if (parseCoordinateInput(val).kind !== "none") {
                       setStreetResults([]);
-                      lookupAndPinStreet(first.streetName, first.wardNo);
-                    } else {
+                      return;
+                    }
+                    if (val.trim().length <= 2) {
+                      setStreetResults([]);
+                      return;
+                    }
+                    const filtered = ALL_AVADI_STREETS.filter((item) =>
+                      item.streetName
+                        .toLowerCase()
+                        .includes(val.toLowerCase().trim()),
+                    ).slice(0, 10);
+                    setStreetResults(filtered);
+                  }}
+                  onBlur={() => {
+                    const parsed = parseCoordinateInput(streetName);
+                    if (parsed.kind === "valid") {
+                      void handleCoordinateSearch(streetName);
+                      return;
+                    }
+                    if (parsed.kind === "invalid") {
+                      return;
+                    }
+                    if (streetName.trim().length >= 3) {
                       lookupAndPinStreet(streetName, ward);
                     }
-                  }
-                }}
-                placeholder="e.g. Kamaraj Nagar, Near Pattabiram Railway Station, Gandhi Road..."
-                className="w-full px-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50"
-              />
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (parseCoordinateInput(streetName).kind !== "none") {
+                        void handleCoordinateSearch(streetName);
+                        return;
+                      }
+                      if (streetResults.length > 0) {
+                        const first = streetResults[0];
+                        setStreetName(first.streetName);
+                        setWard(first.wardNo);
+                        setStreetResults([]);
+                        lookupAndPinStreet(first.streetName, first.wardNo);
+                      } else {
+                        lookupAndPinStreet(streetName, ward);
+                      }
+                    }
+                  }}
+                  placeholder="e.g. Kamaraj Nagar, Gandhi Road, or 13.1147, 80.1010..."
+                  className="w-full pl-4 pr-10 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (parseCoordinateInput(streetName).kind !== "none") {
+                      void handleCoordinateSearch(streetName);
+                    } else if (streetName.trim().length >= 3) {
+                      void lookupAndPinStreet(streetName, ward);
+                    }
+                  }}
+                  aria-label="Search street or coordinates"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
+                >
+                  <Search size={16} />
+                </button>
+              </div>
 
               {/* Autocomplete dropdown for Avadi Streets */}
               <AnimatePresence>
@@ -2473,7 +2577,13 @@ export function RentalsPostClient() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => lookupAndPinStreet(streetName, ward)}
+                      onClick={() => {
+                        if (parseCoordinateInput(streetName).kind !== "none") {
+                          void handleCoordinateSearch(streetName);
+                        } else {
+                          lookupAndPinStreet(streetName, ward);
+                        }
+                      }}
                       className="text-[11px] font-bold text-primary hover:text-orange-600 transition cursor-pointer hover:underline"
                       title="Re-pin to street location"
                     >

@@ -43,6 +43,11 @@ import { Badge, Modal } from "@/components/shared-components";
 import { WardSelector } from "@/components/ward-selector";
 import { useWard } from "@/context/wardContext";
 import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 
 // Registration categories with professional SVG icons & color accents (NO EMOJIS)
 export interface ServiceCategoryConfig {
@@ -315,6 +320,15 @@ export function ServiceRegisterClient() {
   }, [regStep, regSubmitted]);
 
   const [streetChoosen, setStreetChoosen] = useState<StreetItem>();
+  const [isResolvingCoords, setIsResolvingCoords] = useState(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      coordAbortRef.current?.abort();
+    };
+  }, []);
 
   const [regData, setRegData] = useState({
     profilePhoto: "",
@@ -334,6 +348,63 @@ export function ServiceRegisterClient() {
     visitingCharge: "350",
     description: "",
   });
+
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(regData.streetName || "");
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setRegError(parsed.reason);
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      setRegError(
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).",
+      );
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setRegError(null);
+    setRegData((prev) => ({
+      ...prev,
+      lat: parsed.lat,
+      lng: parsed.lng,
+    }));
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setRegData((prev) => ({
+        ...prev,
+        streetName: resolved.locationName,
+        address: resolved.locationName,
+        servingWard: resolved.wardNo,
+      }));
+      setStreetChoosen(resolved.streetRecord);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
+  };
 
   // Stop camera stream cleanly
   const stopCameraStream = () => {
@@ -1476,41 +1547,68 @@ export function ServiceRegisterClient() {
                   </span>
                 </label>
 
-                <input
-                  type="search"
-                  autoComplete="off"
-                  value={regData.streetName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setRegData((prev) => ({
-                      ...prev,
-                      streetName: val,
-                      address: val,
-                    }));
-                    setRegError(null);
-                    if (val.trim().length <= 3) {
-                      setStreetResults([]);
-                      return;
+                <div className="relative">
+                  <input
+                    type="search"
+                    autoComplete="off"
+                    value={regData.streetName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      coordAbortRef.current?.abort();
+                      setIsResolvingCoords(false);
+                      setRegData((prev) => ({
+                        ...prev,
+                        streetName: val,
+                        address: val,
+                      }));
+                      setRegError(null);
+                      if (parseCoordinateInput(val).kind !== "none") {
+                        setStreetResults([]);
+                        return;
+                      }
+                      if (val.trim().length <= 3) {
+                        setStreetResults([]);
+                        return;
+                      }
+                      const filtered = ALL_AVADI_STREETS.filter((item) =>
+                        item.streetName
+                          .toLowerCase()
+                          .includes(val.toLowerCase().trim()),
+                      ).slice(0, 10);
+                      setStreetResults(filtered);
+                      setStreetChoosen(
+                        filtered.some((s) => s.streetName === val.trim())
+                          ? filtered.find((s) => s.streetName === val.trim())
+                          : undefined,
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleCoordinateSearch();
+                      }
+                    }}
+                    placeholder={
+                      locale === "ta"
+                        ? "எ.கா. பட்டாபிராம் ரயில் நிலையம் அருகில் அல்லது 13.1147, 80.1010"
+                        : "e.g. Near Pattabiram Railway Station, Gandhi Road, or 13.1147, 80.1010"
                     }
-                    const filtered = ALL_AVADI_STREETS.filter((item) =>
-                      item.streetName
-                        .toLowerCase()
-                        .includes(val.toLowerCase().trim()),
-                    ).slice(0, 10);
-                    setStreetResults(filtered);
-                    setStreetChoosen(
-                      filtered.some((s) => s.streetName === val.trim())
-                        ? filtered.find((s) => s.streetName === val.trim())
-                        : undefined,
-                    );
-                  }}
-                  placeholder={
-                    locale === "ta"
-                      ? "எ.கா. பட்டாபிராம் ரயில் நிலையம் அருகில் அல்லது காந்தி ரோடு"
-                      : "e.g. Near Pattabiram Railway Station or Gandhi Road"
-                  }
-                  className="w-full px-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
+                    className="w-full pl-4 pr-10 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCoordinateSearch()}
+                    aria-label="Search serving area or coordinates"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
+                  >
+                    {isResolvingCoords ? (
+                      <Loader2 size={16} className="animate-spin text-primary" />
+                    ) : (
+                      <Search size={16} />
+                    )}
+                  </button>
+                </div>
 
                 {/* Autocomplete dropdown for Avadi Streets */}
                 <AnimatePresence>

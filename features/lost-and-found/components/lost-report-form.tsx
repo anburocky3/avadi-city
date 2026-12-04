@@ -6,8 +6,21 @@ import {
   StreetItem,
   sanitiseReverseGeocodedAddress,
 } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 import { useQueryClient } from "@tanstack/react-query";
-import { PackageSearch, MapPin, CheckCircle2, X, Camera } from "lucide-react";
+import {
+  PackageSearch,
+  MapPin,
+  CheckCircle2,
+  X,
+  Camera,
+  Search,
+  Loader2,
+} from "lucide-react";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { CATEGORIES, CATEGORY_ICONS } from "./lost-found-client";
 import Image from "next/image";
@@ -79,6 +92,9 @@ export default function LastReportForm({
   } | null>(WARD_CENTERS[activeWardId] || { lat: 13.1169, lng: 80.0972 });
   const [mapError, setMapError] = useState<string | null>(null);
   const [showStreetDropdown, setShowStreetDropdown] = useState(false);
+  const [isResolvingCoords, setIsResolvingCoords] = useState(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
   const streetInputRef = React.useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLFormElement>(null);
 
@@ -95,11 +111,15 @@ export default function LastReportForm({
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      coordAbortRef.current?.abort();
+    };
   }, []);
 
   // Filter Avadi verified streets
   const streetSuggestions = useMemo(() => {
+    if (parseCoordinateInput(form.location).kind !== "none") return [];
     const q = form.location.trim().toLowerCase();
     if (!q || q.length < 2) return [];
     return ALL_AVADI_STREETS.filter((s) =>
@@ -146,8 +166,67 @@ export default function LastReportForm({
     >,
   ) => {
     const { name, value } = e.target;
+    if (name === "location") {
+      coordAbortRef.current?.abort();
+      setIsResolvingCoords(false);
+    }
     setForm((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside the Street / Area input
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(form.location);
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setErrors((prev) => ({ ...prev, location: parsed.reason }));
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setMapError(msg);
+      setErrors((prev) => ({ ...prev, location: msg }));
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setShowStreetDropdown(false);
+    setMapError(null);
+    setErrors((prev) => ({ ...prev, location: "" }));
+    setSelectedCoords({ lat: parsed.lat, lng: parsed.lng });
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setForm((prev) => ({
+        ...prev,
+        location: resolved.locationName,
+        ward: String(resolved.wardNo),
+      }));
+      setErrors((prev) => ({ ...prev, location: "", ward: "" }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
   };
 
   const handleImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -309,11 +388,30 @@ export default function LastReportForm({
                 handleChange(e);
                 setShowStreetDropdown(true);
               }}
-              placeholder="Type street name (e.g., Gandhi St, Kamaraj Nagar)…"
-              className={`${inputCls} pl-9 pr-3`}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void handleCoordinateSearch();
+                }
+              }}
+              placeholder="Type street name or paste coordinates (e.g. 13.1147, 80.1010)…"
+              className={`${inputCls} pl-9 pr-9`}
               maxLength={150}
               autoComplete="off"
             />
+            <button
+              type="button"
+              onClick={() => void handleCoordinateSearch()}
+              aria-label="Search street or coordinates"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-orange-500 transition cursor-pointer"
+            >
+              {isResolvingCoords ? (
+                <Loader2 size={14} className="animate-spin text-orange-500" />
+              ) : (
+                <Search size={14} />
+              )}
+            </button>
           </div>
 
           {/* Street Suggestions Dropdown */}
