@@ -40,6 +40,11 @@ import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
 import "leaflet/dist/leaflet.css";
 import MapLocationPicker from "@/components/ui/MapLocationPicker";
 import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 
 const DIETARY_OPTIONS = [
   "Vegetarian",
@@ -307,6 +312,9 @@ export default function FoodNewListingWizardPage() {
   const [selectedStreetItem, setSelectedStreetItem] =
     useState<StreetItem | null>(null);
   const [showManualFallback, setShowManualFallback] = useState<boolean>(false);
+  const [isResolvingCoords, setIsResolvingCoords] = useState(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
 
   // Sync ward if activeWard loads later and user hasn't selected another
   useEffect(() => {
@@ -317,9 +325,10 @@ export default function FoodNewListingWizardPage() {
     }
   }, [activeWard?.id]);
 
-  // Clean up object URLs on unmount
+  // Clean up object URLs and in-flight coordinate lookups on unmount
   useEffect(() => {
     return () => {
+      coordAbortRef.current?.abort();
       if (shopImagePreview && shopImagePreview.startsWith("blob:")) {
         URL.revokeObjectURL(shopImagePreview);
       }
@@ -347,8 +356,19 @@ export default function FoodNewListingWizardPage() {
     const searchTerm = e.target.value;
     setStreetQuery(searchTerm);
     setSelectedStreetItem(null);
+    coordAbortRef.current?.abort();
+    setIsResolvingCoords(false);
+
+    if (fieldErrors.streetArea) {
+      setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+    }
 
     if (!searchTerm.trim()) {
+      setStreetResults([]);
+      return;
+    }
+
+    if (parseCoordinateInput(searchTerm).kind !== "none") {
       setStreetResults([]);
       return;
     }
@@ -364,6 +384,60 @@ export default function FoodNewListingWizardPage() {
     }
 
     // setStreetResults(wardMatches.slice(0, 15));
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside the Street / Area input
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(streetQuery);
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setFieldErrors((prev) => ({ ...prev, streetArea: parsed.reason }));
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setMapError(msg);
+      setFieldErrors((prev) => ({ ...prev, streetArea: msg }));
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setMapError(null);
+    setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+    setLatitude(parsed.lat);
+    setLongitude(parsed.lng);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.locationName);
+      setStreetArea(resolved.locationName);
+      setWard(resolved.wardNo);
+      setSelectedStreetItem(resolved.streetRecord);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
   };
 
   const handleSelectStreetItem = (item: StreetItem) => {
@@ -1114,18 +1188,14 @@ export default function FoodNewListingWizardPage() {
                     type="text"
                     value={streetQuery}
                     onChange={handleStreetSearchChange}
-                    // value={streetArea}
-                    // onFocus={() => {
-                    //   if (locationSuggestions.length > 0)
-                    //     setShowLocationSuggestions(true);
-                    // }}
-                    // onChange={(e) => {
-                    //   setStreetArea(e.target.value);
-                    //   setShowLocationSuggestions(true);
-                    //   if (fieldErrors.streetArea)
-                    //     setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
-                    // }}
-                    placeholder="Type street or area (e.g. Paruthipattu, Pattabiram, CTH Road)..."
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleCoordinateSearch();
+                      }
+                    }}
+                    placeholder="Type street, area, or paste coordinates (e.g. 13.1147, 80.1010)..."
                     className={`w-full pl-4 pr-10 py-3 rounded-2xl border text-xs sm:text-sm font-medium bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-primary ${
                       fieldErrors.streetArea
                         ? "border-rose-400 focus:ring-rose-400"
@@ -1133,10 +1203,18 @@ export default function FoodNewListingWizardPage() {
                     }`}
                     autoComplete="off"
                   />
-                  <Search
-                    size={16}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCoordinateSearch()}
+                    aria-label="Search street or coordinates"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
+                  >
+                    {isResolvingCoords ? (
+                      <Loader2 size={16} className="animate-spin text-primary" />
+                    ) : (
+                      <Search size={16} />
+                    )}
+                  </button>
                 </div>
 
                 {/* Live Street Search Auto-complete Suggestions */}
@@ -1168,7 +1246,9 @@ export default function FoodNewListingWizardPage() {
                 {/* Empty Search Result Fallback */}
                 {streetQuery.trim() &&
                   streetResults.length === 0 &&
-                  !selectedStreetItem && (
+                  !selectedStreetItem &&
+                  !isResolvingCoords &&
+                  parseCoordinateInput(streetQuery).kind === "none" && (
                     <div className="p-4 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
                       <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
                         No street found matching &quot;{streetQuery}&quot;

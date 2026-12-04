@@ -31,6 +31,11 @@ import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
 import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
 import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
+import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
 import "leaflet/dist/leaflet.css";
 
 // Dynamically import MapLocationPicker to avoid SSR issues with Leaflet
@@ -416,6 +421,9 @@ export default function HealthCareCreateListing() {
   const [streetResults, setStreetResults] = useState<StreetItem[]>([]);
   const [selectedStreetItem, setSelectedStreetItem] =
     useState<StreetItem | null>(null);
+  const [isResolvingCoords, setIsResolvingCoords] = useState(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
 
   // ==========================================
   // STEP 3 STATE: DETAILS & CONFIRMATION
@@ -461,9 +469,10 @@ export default function HealthCareCreateListing() {
     }
   }, [activeWard?.id, latitude, longitude]);
 
-  // Clean up object URLs on unmount
+  // Clean up object URLs and in-flight coordinate lookups on unmount
   useEffect(() => {
     return () => {
+      coordAbortRef.current?.abort();
       if (primaryImagePreview && primaryImagePreview.startsWith("blob:")) {
         URL.revokeObjectURL(primaryImagePreview);
       }
@@ -569,8 +578,19 @@ export default function HealthCareCreateListing() {
     setStreetQuery(q);
     setStreetArea(q);
     setSelectedStreetItem(null);
+    coordAbortRef.current?.abort();
+    setIsResolvingCoords(false);
+
+    if (fieldErrors.streetArea) {
+      setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+    }
 
     if (!q.trim() || q.trim().length < 2) {
+      setStreetResults([]);
+      return;
+    }
+
+    if (parseCoordinateInput(q).kind !== "none") {
       setStreetResults([]);
       return;
     }
@@ -580,6 +600,60 @@ export default function HealthCareCreateListing() {
     );
 
     setStreetResults(matches.slice(0, 15));
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside the Area / Street input
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(streetQuery);
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setFieldErrors((prev) => ({ ...prev, streetArea: parsed.reason }));
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setMapError(msg);
+      setFieldErrors((prev) => ({ ...prev, streetArea: msg }));
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setMapError(null);
+    setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+    setLatitude(parsed.lat);
+    setLongitude(parsed.lng);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.locationName);
+      setStreetArea(resolved.locationName);
+      setWard(resolved.wardNo);
+      setSelectedStreetItem(resolved.streetRecord);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
   };
 
   const handleSelectStreetItem = (item: StreetItem) => {
@@ -1422,7 +1496,14 @@ export default function HealthCareCreateListing() {
                       type="text"
                       value={streetQuery}
                       onChange={handleStreetSearchChange}
-                      placeholder="Search Avadi street or area (e.g. CTH Road, HVF, Gandhi Nagar)..."
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleCoordinateSearch();
+                        }
+                      }}
+                      placeholder="Search Avadi street, area, or paste coordinates (e.g. 13.1147, 80.1010)..."
                       className={`w-full pl-4 pr-10 py-3 rounded-2xl border text-xs sm:text-sm font-semibold bg-white dark:bg-slate-950 text-slate-900 dark:text-white transition focus:outline-none focus:ring-2 focus:ring-rose-500 ${
                         fieldErrors.streetArea
                           ? "border-rose-400 focus:ring-rose-400"
@@ -1430,10 +1511,18 @@ export default function HealthCareCreateListing() {
                       }`}
                       autoComplete="off"
                     />
-                    <Search
-                      size={16}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCoordinateSearch()}
+                      aria-label="Search area or coordinates"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 transition cursor-pointer"
+                    >
+                      {isResolvingCoords ? (
+                        <Loader2 size={16} className="animate-spin text-rose-500" />
+                      ) : (
+                        <Search size={16} />
+                      )}
+                    </button>
                   </div>
 
                   {/* Autocomplete Dropdown */}

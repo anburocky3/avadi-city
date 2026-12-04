@@ -18,6 +18,11 @@ import { StatusBadge } from "@/components/volunteer/StatusBadge";
 import { WardSelector } from "@/components/ward-selector";
 import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
 import {
+  isWithinAvadiBounds,
+  parseCoordinateInput,
+  resolveCoordinateLocation,
+} from "@/lib/coordinates";
+import {
   validateDonationStep1,
   validateDonationStep2,
   validateDonationStep3,
@@ -261,6 +266,15 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
     useState<boolean>(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [showCriticalNotice, setShowCriticalNotice] = useState<boolean>(false);
+  const [isResolvingCoords, setIsResolvingCoords] = useState<boolean>(false);
+  const coordAbortRef = useRef<AbortController | null>(null);
+  const coordRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      coordAbortRef.current?.abort();
+    };
+  }, []);
 
   // Default coordinate setup
   const initialCoord = WARD_CENTROIDS[userWard] || {
@@ -405,6 +419,60 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
       lat: coords.lat,
       lng: coords.lng,
     }));
+  };
+
+  // Resolve pasted or typed lat/lng coordinates inside Locality / Street Area input
+  const handleCoordinateSearch = async () => {
+    const parsed = parseCoordinateInput(formData.address || "");
+    if (parsed.kind === "none") return;
+
+    if (parsed.kind === "invalid") {
+      setErrors((prev) => ({ ...prev, address: parsed.reason }));
+      return;
+    }
+
+    if (!isWithinAvadiBounds(parsed.lat, parsed.lng)) {
+      const msg =
+        "Coordinates are outside Avadi Corporation limits (lat 13.01–13.22, lng 79.99–80.20).";
+      setMapError(msg);
+      setErrors((prev) => ({ ...prev, address: msg }));
+      return;
+    }
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+    setMapError(null);
+    setErrors((prev) => ({ ...prev, address: "", ward: "" }));
+    setFormData((prev) => ({ ...prev, lat: parsed.lat, lng: parsed.lng }));
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        parsed.lat,
+        parsed.lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setFormData((prev) => ({
+        ...prev,
+        address: resolved.locationName,
+        ward: resolved.wardNo,
+      }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
   };
 
   // Dynamic Item Rows (Optional)
@@ -945,33 +1013,63 @@ export const CreateDonationModal: React.FC<CreateDonationModalProps> = ({
                 <span>Locality / Street Area</span>
                 <span className="text-rose-500 font-bold">*</span>
               </label>
-              <input
-                id="donation-address"
-                name="address"
-                data-field="address"
-                type="text"
-                value={formData.address}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setFormData((prev) => ({ ...prev, address: val }));
-                  if (val.trim().length <= 2) {
-                    setStreetResults([]);
-                    return;
-                  }
-                  const filtered = ALL_AVADI_STREETS.filter((item) =>
-                    item.streetName
-                      .toLowerCase()
-                      .includes(val.toLowerCase().trim()),
-                  ).slice(0, 8);
-                  setStreetResults(filtered);
-                }}
-                placeholder="e.g. Kamaraj Nagar, Near Pattabiram Railway Station, Gandhi Road..."
-                className={`w-full px-3.5 py-2.5 rounded-xl border ${
-                  errors.address
-                    ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20 dark:bg-rose-950/20"
-                    : "border-slate-200 dark:border-slate-800"
-                } bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50`}
-              />
+              <div className="relative">
+                <input
+                  id="donation-address"
+                  name="address"
+                  data-field="address"
+                  type="text"
+                  value={formData.address}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData((prev) => ({ ...prev, address: val }));
+                    coordAbortRef.current?.abort();
+                    setIsResolvingCoords(false);
+                    if (errors.address) {
+                      setErrors((prev) => ({ ...prev, address: "" }));
+                    }
+                    if (parseCoordinateInput(val).kind !== "none") {
+                      setStreetResults([]);
+                      return;
+                    }
+                    if (val.trim().length <= 2) {
+                      setStreetResults([]);
+                      return;
+                    }
+                    const filtered = ALL_AVADI_STREETS.filter((item) =>
+                      item.streetName
+                        .toLowerCase()
+                        .includes(val.toLowerCase().trim()),
+                    ).slice(0, 8);
+                    setStreetResults(filtered);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleCoordinateSearch();
+                    }
+                  }}
+                  placeholder="e.g. Kamaraj Nagar, Gandhi Road, or 13.1147, 80.1010..."
+                  className={`w-full pl-3.5 pr-9 py-2.5 rounded-xl border ${
+                    errors.address
+                      ? "border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20 dark:bg-rose-950/20"
+                      : "border-slate-200 dark:border-slate-800"
+                  } bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary/50`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCoordinateSearch()}
+                  aria-label="Search area or coordinates"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
+                >
+                  {isResolvingCoords ? (
+                    <Loader2 size={14} className="animate-spin text-primary" />
+                  ) : (
+                    <Search size={14} />
+                  )}
+                </button>
+              </div>
               {errors.address && (
                 <p className="text-[11px] font-bold text-rose-500 mt-1">
                   {errors.address}
