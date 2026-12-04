@@ -449,53 +449,6 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
         </Link>
       </div>
 
-      {/* ============================================================ */}
-      {/* EMERGENCY FACILITIES SECTION (Reusing PublicFacilityCard)    */}
-      {/* ============================================================ */}
-      {emergencyFacilities.length > 0 && selectedCategory === "All" && (
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xl">🚨</span>
-              <div>
-                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-none flex items-center gap-2">
-                  <span>Emergency Facilities</span>
-                  <span className="text-[10px] font-black uppercase tracking-wider bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-900">
-                    Avadi 24/7
-                  </span>
-                </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium">
-                  Healthcare centres with round-the-clock emergency, casualty or
-                  ICU care.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
-            {emergencyFacilities.slice(0, 3).map((facility) => {
-              const openStatus = checkFacilityOpenStatus(facility);
-              const dist = getFacilityDistance(facility);
-              const distStr = formatDistance(dist);
-              const { lat, lng } = getFacilityCoords(facility);
-
-              return (
-                <PublicFacilityCard
-                  key={`emergency-${facility.id}`}
-                  facility={facility}
-                  onClick={() => handleOpenFacilityDetail(facility)}
-                  openStatus={openStatus}
-                  distStr={distStr}
-                  lat={lat}
-                  lng={lng}
-                  t={t}
-                />
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* Search Input & Open Now Filter */}
       <div className="space-y-2 pt-1">
         <div className="relative">
@@ -635,6 +588,53 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
           )}
         </AnimatePresence>
       </div>
+
+      {/* ============================================================ */}
+      {/* EMERGENCY FACILITIES SECTION (Reusing PublicFacilityCard)    */}
+      {/* ============================================================ */}
+      {emergencyFacilities.length > 0 && selectedCategory === "All" && (
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-xl">🚨</span>
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-none flex items-center gap-2">
+                  <span>Emergency Facilities</span>
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-900">
+                    Avadi 24/7
+                  </span>
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium">
+                  Healthcare centres with round-the-clock emergency, casualty or
+                  ICU care.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
+            {emergencyFacilities.slice(0, 3).map((facility) => {
+              const openStatus = checkFacilityOpenStatus(facility);
+              const dist = getFacilityDistance(facility);
+              const distStr = formatDistance(dist);
+              const { lat, lng } = getFacilityCoords(facility);
+
+              return (
+                <PublicFacilityCard
+                  key={`emergency-${facility.id}`}
+                  facility={facility}
+                  onClick={() => handleOpenFacilityDetail(facility)}
+                  openStatus={openStatus}
+                  distStr={distStr}
+                  lat={lat}
+                  lng={lng}
+                  t={t}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* FACILITY DETAIL MODAL */}
       {selectedFacility &&
