@@ -27,6 +27,7 @@ import {
 
 import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
 import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
 import {
   ALL_AVADI_STREETS,
@@ -34,9 +35,11 @@ import {
   AVADI_WARD_COORDINATES,
 } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
 import {
   PAID_PRICING_OPTIONS,
@@ -44,7 +47,6 @@ import {
   resolvePlacePricing,
   validateAndNormalizePricing,
 } from "../pricing";
-import "leaflet/dist/leaflet.css";
 
 // Dynamically import MapLocationPicker to prevent SSR issues with Leaflet
 const MapLocationPicker = dynamic(
@@ -83,16 +85,6 @@ const CATEGORIES = [
     icon: "🛍️",
   },
   { id: "Art & Community Spaces", name: "Art & Community Spaces", icon: "🎨" },
-  {
-    id: "Education & Institutions",
-    name: "Education & Institutions",
-    icon: "🎓",
-  },
-  {
-    id: "Government & Public Services",
-    name: "Government & Public Services",
-    icon: "🏛️",
-  },
 ];
 
 // 2. Activities mapped dynamically by Place Category
@@ -168,34 +160,6 @@ const CATEGORY_ACTIVITIES: Record<string, string[]> = {
     "Cultural Programs",
     "Community Activities",
     "Educational Visits",
-  ],
-  "Education & Institutions": [
-    "Engineering Colleges",
-    "Arts and Science Colleges",
-    "Schools",
-    "Universities",
-    "Training Institutes",
-    "Educational Research Institutions",
-    "Campus Visit",
-    "Workshops & Seminars",
-    "Library & Research",
-    "Educational Visits",
-  ],
-  "Government & Public Services": [
-    "Government offices",
-    "Taluk offices",
-    "RTO offices",
-    "Police stations",
-    "Post offices",
-    "Municipal offices",
-    "Revenue offices",
-    "Electricity Board (EB) offices",
-    "Government service centres",
-    "Courts",
-    "Collectorate offices",
-    "Government hospitals",
-    "Public Service Enquiry",
-    "Document & Certificate Services",
   ],
 };
 
@@ -438,7 +402,10 @@ export default function PlaceCreateClient() {
   const [selectedStreetItem, setSelectedStreetItem] =
     useState<StreetItem | null>(null);
   const [streetArea, setStreetArea] = useState("");
-  const [ward, setWard] = useState<number>(activeWard?.id || 1);
+  const [ward, setWard] = useState<number | null>(activeWard?.id || null);
+  const [wardVerified, setWardVerified] = useState<boolean>(
+    Boolean(activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48),
+  );
   const [latitude, setLatitude] = useState<number>(13.1169);
   const [longitude, setLongitude] = useState<number>(80.0972);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -556,21 +523,28 @@ export default function PlaceCreateClient() {
     setCustomBestTimeInput("");
   };
 
+  const hasUserSelectedLocationRef = useRef(false);
+
   // Form submission and validation states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Sync ward if activeWard loads later
+  // Sync ward if activeWard loads later and user has not picked a location yet
   useEffect(() => {
-    if (activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48) {
-      if (!selectedStreetItem) {
-        setWard(activeWard.id);
-        const wardCoords = AVADI_WARD_COORDINATES[activeWard.id];
-        if (wardCoords) {
-          setLatitude(wardCoords.lat);
-          setLongitude(wardCoords.lng);
-        }
+    if (
+      !hasUserSelectedLocationRef.current &&
+      !selectedStreetItem &&
+      activeWard?.id &&
+      activeWard.id >= 1 &&
+      activeWard.id <= 48
+    ) {
+      setWard(activeWard.id);
+      setWardVerified(true);
+      const wardCoords = AVADI_WARD_COORDINATES[activeWard.id];
+      if (wardCoords) {
+        setLatitude(wardCoords.lat);
+        setLongitude(wardCoords.lng);
       }
     }
   }, [activeWard?.id, selectedStreetItem]);
@@ -637,6 +611,7 @@ export default function PlaceCreateClient() {
   const handleStreetSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const searchTerm = e.target.value;
     setStreetQuery(searchTerm);
+    setStreetArea(stripWardSuffix(searchTerm));
     setSelectedStreetItem(null);
     coordAbortRef.current?.abort();
     setIsResolvingCoords(false);
@@ -645,25 +620,26 @@ export default function PlaceCreateClient() {
       setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
     }
 
-    if (!searchTerm.trim()) {
+    if (handleCoordAutoInputChange(searchTerm)) {
       setStreetResults([]);
       return;
     }
 
-    if (parseCoordinateInput(searchTerm).kind !== "none") {
+    const filterTerm = stripWardSuffix(searchTerm);
+    if (!filterTerm.trim()) {
       setStreetResults([]);
       return;
     }
 
     const matches = ALL_AVADI_STREETS.filter((item) =>
-      item.streetName.toLowerCase().includes(searchTerm.toLowerCase()),
+      item.streetName.toLowerCase().includes(filterTerm.toLowerCase().trim()),
     );
     setStreetResults(matches.slice(0, 15));
   };
 
   // Resolve pasted or typed lat/lng coordinates inside the same Area / Street input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(streetQuery);
+  const handleCoordinateSearch = async (rawInput: string = streetQuery) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -684,6 +660,7 @@ export default function PlaceCreateClient() {
     coordAbortRef.current = controller;
     const requestId = ++coordRequestIdRef.current;
 
+    hasUserSelectedLocationRef.current = true;
     setIsResolvingCoords(true);
     setStreetResults([]);
     setMapError(null);
@@ -700,10 +677,18 @@ export default function PlaceCreateClient() {
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
-      setStreetQuery(resolved.locationName);
+      setStreetQuery(resolved.displayLocation);
       setStreetArea(resolved.locationName);
       setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
       setSelectedStreetItem(resolved.streetRecord);
+      if (!resolved.wardVerified) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          streetArea:
+            "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        }));
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -715,13 +700,25 @@ export default function PlaceCreateClient() {
     }
   };
 
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
   // Select street suggestion: derives ward, updates map coordinates
   const handleSelectStreetItem = (item: StreetItem) => {
+    hasUserSelectedLocationRef.current = true;
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsResolvingCoords(false);
     setSelectedStreetItem(item);
-    setStreetQuery(item.streetName);
+    setStreetQuery(formatLocationWithWard(item.streetName, item.wardNo, true));
     setStreetArea(item.streetName);
     setStreetResults([]);
     setWard(item.wardNo);
+    setWardVerified(true);
 
     // Reposition map to ward coordinate
     const wardCoord = AVADI_WARD_COORDINATES[item.wardNo];
@@ -733,6 +730,48 @@ export default function PlaceCreateClient() {
 
     if (fieldErrors.streetArea) {
       setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+    }
+  };
+
+  // Resolve street/area name & ward whenever marker is dragged, clicked, or set via GPS
+  const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    hasUserSelectedLocationRef.current = true;
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.displayLocation);
+      setStreetArea(resolved.locationName);
+      setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      setSelectedStreetItem(resolved.streetRecord);
+      setFieldErrors((prev) => ({
+        ...prev,
+        streetArea: resolved.wardVerified
+          ? ""
+          : "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+      }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
     }
   };
 
@@ -864,9 +903,12 @@ export default function PlaceCreateClient() {
   const validateStep2 = (): boolean => {
     const errors: Record<string, string> = {};
 
-    const effectiveStreet = (streetArea || streetQuery).trim();
+    const effectiveStreet = (streetArea || stripWardSuffix(streetQuery)).trim();
     if (!effectiveStreet) {
       errors.streetArea = "Area / Street Location in Avadi is required.";
+    } else if (!wardVerified || !ward || ward < 1 || ward > 48) {
+      errors.streetArea =
+        "Ward Unverified — please select a verified Avadi street or adjust the map pin to match a known ward.";
     }
 
     if (!address.trim()) {
@@ -986,10 +1028,10 @@ export default function PlaceCreateClient() {
         formData.append("visitorTypes", JSON.stringify(selectedVisitorTypes));
       }
 
-      const effectiveStreet = (streetArea || streetQuery).trim();
+      const effectiveStreet = (streetArea || stripWardSuffix(streetQuery)).trim();
       formData.append("streetArea", effectiveStreet);
       formData.append("address", address.trim());
-      formData.append("ward", ward.toString());
+      formData.append("ward", (ward || "").toString());
 
       if (latitude) formData.append("latitude", latitude.toString());
       if (longitude) formData.append("longitude", longitude.toString());
@@ -1238,7 +1280,7 @@ export default function PlaceCreateClient() {
                         }`}
                       >
                         <span className="text-xl shrink-0">{cat.icon}</span>
-                        <span className="text-xs sm:text-sm leading-tight min-w-0">
+                        <span className="text-xs sm:text-sm leading-tight">
                           {cat.name}
                         </span>
                       </button>
@@ -1407,12 +1449,15 @@ export default function PlaceCreateClient() {
                     id="place-street-input"
                     type="text"
                     value={streetQuery}
+                    onPaste={markStreetPasted}
+                    onBlur={() => handleCoordAutoInputBlur(streetQuery)}
                     onChange={handleStreetSearchChange}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
                         e.stopPropagation();
-                        void handleCoordinateSearch();
+                        cancelPendingCoordSearch();
+                        void handleCoordinateSearch(e.currentTarget.value);
                       }
                     }}
                     placeholder="Type area, street, or paste coordinates (e.g. 13.1147, 80.1010)..."
@@ -1425,7 +1470,10 @@ export default function PlaceCreateClient() {
                   />
                   <button
                     type="button"
-                    onClick={() => void handleCoordinateSearch()}
+                    onClick={() => {
+                      cancelPendingCoordSearch();
+                      void handleCoordinateSearch();
+                    }}
                     aria-label="Search area or coordinates"
                     className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
                   >
@@ -1498,10 +1546,16 @@ export default function PlaceCreateClient() {
                   defaultLat={latitude}
                   defaultLng={longitude}
                   onLocationSelect={(lat, lng) => {
+                    hasUserSelectedLocationRef.current = true;
                     setLatitude(lat);
                     setLongitude(lng);
                     setMapError(null);
+                    setStreetResults([]);
+                    if (fieldErrors.streetArea) {
+                      setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+                    }
                   }}
+                  onReverseGeocode={handleMapReverseGeocode}
                   onError={(msg) => setMapError(msg)}
                 />
 
@@ -1517,11 +1571,15 @@ export default function PlaceCreateClient() {
                     <span className="font-semibold text-slate-700 dark:text-slate-300">
                       {latitude.toFixed(5)}, {longitude.toFixed(5)}
                     </span>
-                    {ward ? (
+                    {wardVerified && ward ? (
                       <span className="ml-2 font-bold text-primary">
                         (Ward {ward})
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="ml-2 font-bold text-amber-600 dark:text-amber-400">
+                        (Ward Unverified)
+                      </span>
+                    )}
                   </p>
                 )}
               </div>

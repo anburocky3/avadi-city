@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
+import { isUserAdmin } from "@/lib/auth";
+import { getAuthenticatedSession, parseJsonBody, parseWardParam } from "@/lib/api-utils";
 import {
   getDbVolunteers,
   mapPrismaVolunteerToVolunteer,
@@ -45,60 +45,71 @@ export async function GET(request: Request) {
   }
 }
 
-// POST /api/volunteers (Register or Update volunteer)
+// POST /api/volunteers (Register or Update own volunteer profile)
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as VolunteerFormData & {
-      id?: string;
-      status?: any;
-    };
-    let sessionUserId = "";
-    try {
-      const cookieStore = await cookies();
-      const token = cookieStore.get("avadi_session")?.value;
-      if (token) {
-        const payload = await verifyAuthToken(token);
-        if (payload?.userId) {
-          sessionUserId = payload.userId;
-        }
-      }
-    } catch {
-      // Cookies not accessible or unauthenticated
+    const session = await getAuthenticatedSession();
+    if (!session?.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const prospectiveUserId = body.userId || sessionUserId;
-    let validUserId: string | null = null;
-    if (prospectiveUserId) {
-      const userExists = await prisma.user.findUnique({
-        where: { id: prospectiveUserId },
-        select: { id: true },
-      });
-      if (userExists) {
-        validUserId = userExists.id;
-      }
+    const body = await parseJsonBody<
+      VolunteerFormData & { id?: string; status?: unknown }
+    >(request);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
     }
 
+    const admin = await isUserAdmin(session);
+    const userExists = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true },
+    });
+    if (!userExists) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const validUserId = userExists.id;
     const cleanMobile = (body.contact?.mobile || "").replace(/\D/g, "");
+    const wardNum = parseWardParam(body.ward) ?? 14;
+    const parsedAge = Number.isFinite(Number(body.age)) ? Math.max(18, Math.round(Number(body.age))) : 18;
 
-    // Check if an existing volunteer record exists for this user or phone
+    // Look up the caller's own volunteer record first (never overwrite someone else's by mobile)
     const existing = await prisma.volunteer.findFirst({
       where: {
         OR: [
-          ...(validUserId ? [{ userId: validUserId }] : []),
+          { userId: validUserId },
           ...(cleanMobile ? [{ mobile: cleanMobile }] : []),
         ],
       },
     });
 
     if (existing) {
-      // Update existing record
+      if (!admin && existing.userId && existing.userId !== validUserId) {
+        return NextResponse.json(
+          { error: "Forbidden: a volunteer profile with these details belongs to another user." },
+          { status: 403 },
+        );
+      }
+      if (!admin && !existing.userId) {
+        return NextResponse.json(
+          { error: "Forbidden: cannot overwrite an unowned volunteer record." },
+          { status: 403 },
+        );
+      }
+
+      const safeStatus =
+        admin && typeof body.status === "string"
+          ? body.status
+          : existing.status || "pending";
+
       const updated = await prisma.volunteer.update({
         where: { id: existing.id },
         data: {
           fullName: body.fullName,
-          ward: Number(body.ward),
+          ward: wardNum,
           gender: body.gender,
-          age: Number(body.age),
+          age: parsedAge,
           dob: body.dob || null,
           mobile: cleanMobile || existing.mobile,
           whatsapp:
@@ -129,7 +140,7 @@ export async function POST(request: Request) {
           conductConsent: Boolean(body.consents?.conduct ?? true),
           directoryConsent: Boolean(body.consents?.directory ?? true),
           truthfulConsent: Boolean(body.consents?.truthful ?? true),
-          status: body.status || existing.status || "pending",
+          status: safeStatus,
         },
         include: {
           user: {
@@ -145,74 +156,85 @@ export async function POST(request: Request) {
       });
     }
 
-    // Find highest existing displayId number to prevent unique constraint conflicts
-    const allExisting = await prisma.volunteer.findMany({
-      select: { displayId: true },
-    });
-    let maxNum = 0;
-    for (const v of allExisting) {
-      const match = v.displayId?.match(/AVC-VOL-(\d+)/i);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (!isNaN(num) && num > maxNum) {
-          maxNum = num;
+    if (!body.fullName || !cleanMobile) {
+      return NextResponse.json(
+        { error: "Full name and valid mobile number are required." },
+        { status: 400 },
+      );
+    }
+
+    const safeCreateStatus =
+      admin && typeof body.status === "string" ? body.status : "pending";
+
+    const created = await prisma.$transaction(async (tx) => {
+      const allExisting = await tx.volunteer.findMany({
+        select: { displayId: true },
+      });
+      let maxNum = 0;
+      for (const v of allExisting) {
+        const match = v.displayId?.match(/AVC-VOL-(\d+)/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxNum) {
+            maxNum = num;
+          }
         }
       }
-    }
-    const displayId = `AVC-VOL-${String(maxNum + 1).padStart(4, "0")}`;
+      const displayId = `AVC-VOL-${String(maxNum + 1).padStart(4, "0")}`;
 
-    const created = await prisma.volunteer.create({
-      data: {
-        displayId,
-        userId: validUserId || null,
-        fullName: body.fullName,
-        ward: Number(body.ward),
-        gender: body.gender,
-        age: Number(body.age),
-        dob: body.dob || null,
-        mobile: cleanMobile,
-        whatsapp:
-          (body.contact?.whatsapp || "").replace(/\D/g, "") || cleanMobile,
-        area: body.contact?.area || "",
-        showPhonePublic: Boolean(body.contact?.showPhonePublic),
-        emergencyName: body.emergencyContact?.name || "",
-        emergencyPhone: body.emergencyContact?.phone || "",
-        emergencyRelationship: body.emergencyContact?.relationship || "",
-        languages: body.languages || [],
-        interests: body.interests || [],
-        skills: body.skills || [],
-        otherSkill: body.otherSkill || null,
-        experience: body.experience || "Beginner",
-        bio: body.bio || null,
-        vehicle: body.vehicle || "None",
-        availability: (body.availability || {}) as any,
-        bloodGroup: body.health?.bloodGroup || "O+",
-        willDonateBlood: Boolean(body.health?.willDonateBlood),
-        lastDonation: body.health?.lastDonation || null,
-        fitness: body.health?.fitness || "Yes",
-        conditions: body.health?.conditions || null,
-        guardian: (body.guardian as any) || null,
-        conductConsent: Boolean(body.consents?.conduct ?? true),
-        directoryConsent: Boolean(body.consents?.directory ?? true),
-        truthfulConsent: Boolean(body.consents?.truthful ?? true),
-        status: body.status || "pending",
-      },
-      include: {
-        user: {
-          select: {
-            avatar: true,
+      return tx.volunteer.create({
+        data: {
+          displayId,
+          userId: validUserId,
+          fullName: body.fullName,
+          ward: wardNum,
+          gender: body.gender,
+          age: parsedAge,
+          dob: body.dob || null,
+          mobile: cleanMobile,
+          whatsapp:
+            (body.contact?.whatsapp || "").replace(/\D/g, "") || cleanMobile,
+          area: body.contact?.area || "",
+          showPhonePublic: Boolean(body.contact?.showPhonePublic),
+          emergencyName: body.emergencyContact?.name || "",
+          emergencyPhone: body.emergencyContact?.phone || "",
+          emergencyRelationship: body.emergencyContact?.relationship || "",
+          languages: body.languages || [],
+          interests: body.interests || [],
+          skills: body.skills || [],
+          otherSkill: body.otherSkill || null,
+          experience: body.experience || "Beginner",
+          bio: body.bio || null,
+          vehicle: body.vehicle || "None",
+          availability: (body.availability || {}) as any,
+          bloodGroup: body.health?.bloodGroup || "O+",
+          willDonateBlood: Boolean(body.health?.willDonateBlood),
+          lastDonation: body.health?.lastDonation || null,
+          fitness: body.health?.fitness || "Yes",
+          conditions: body.health?.conditions || null,
+          guardian: (body.guardian as any) || null,
+          conductConsent: Boolean(body.consents?.conduct ?? true),
+          directoryConsent: Boolean(body.consents?.directory ?? true),
+          truthfulConsent: Boolean(body.consents?.truthful ?? true),
+          status: safeCreateStatus,
+        },
+        include: {
+          user: {
+            select: {
+              avatar: true,
+            },
           },
         },
-      },
+      });
     });
 
     return NextResponse.json(mapPrismaVolunteerToVolunteer(created), {
       status: 201,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("POST /api/volunteers error:", error);
     return NextResponse.json(
-      { error: error?.message || "Failed to register volunteer" },
+      { error: "Failed to register volunteer" },
       { status: 500 },
     );
   }

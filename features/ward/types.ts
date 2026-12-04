@@ -86,6 +86,7 @@ export interface AddComplaintInput {
 export interface WardContextType {
   feeds: Feed[];
   isLoadingFeeds: boolean;
+  isFeedsError?: boolean;
   refreshFeeds: () => Promise<void>;
   addFeed: (newFeed: Partial<Feed>) => Promise<boolean>;
   likeFeed: (feedId: string | number) => Promise<void>;
@@ -93,6 +94,8 @@ export interface WardContextType {
   complaints: Complaint[];
   addComplaint: (data: AddComplaintInput) => Promise<Complaint>;
   isLoadingComplaints: boolean;
+  isComplaintsError?: boolean;
+  refreshComplaints?: () => Promise<void>;
   upvoteComplaint: (complaintId: string | number) => Promise<void>;
   volunteers: Array<{ name: string; [key: string]: any }>;
   addVolunteer: (newVolunteer: Partial<{ name: string; [key: string]: any }>) => Promise<boolean>;

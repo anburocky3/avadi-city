@@ -6,9 +6,13 @@ import type { AddComplaintInput, Complaint } from "@/features/ward/types";
 
 export const COMPLAINTS_QUERY_KEY = ["complaints"] as const;
 
-export function useComplaints() {
+export function useComplaints(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
-  const complaintsQuery = useQuery({ queryKey: COMPLAINTS_QUERY_KEY, queryFn: getComplaints });
+  const complaintsQuery = useQuery({
+    queryKey: COMPLAINTS_QUERY_KEY,
+    queryFn: getComplaints,
+    enabled: options?.enabled ?? true,
+  });
   const upvoteMutation = useMutation({
     mutationFn: upvoteComplaint,
     onMutate: async (complaintId) => {
@@ -31,6 +35,10 @@ export function useComplaints() {
   return {
     complaints: complaintsQuery.data || [],
     isLoadingComplaints: complaintsQuery.isLoading,
+    isComplaintsError: complaintsQuery.isError,
+    refreshComplaints: async () => {
+      await complaintsQuery.refetch();
+    },
     addComplaint: async (data: AddComplaintInput) => {
       const complaint = await createComplaint(data);
       await queryClient.invalidateQueries({ queryKey: COMPLAINTS_QUERY_KEY });

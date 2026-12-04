@@ -29,6 +29,7 @@ import { useWard } from "@/features/ward";
 export default function ComplaintsOverviewClient() {
   const router = useRouter();
   const { activeWard } = useWard();
+  const wardAdminProfile = useWardAdminProfile();
 
   const [isGovtServicesModalOpen, setIsGovtServicesModalOpen] =
     useState<boolean>(false);
@@ -144,7 +145,7 @@ export default function ComplaintsOverviewClient() {
               { key: "MLA Office", data: OFFICIALS_DIRECTORY.mla },
               { key: "Mayor Office", data: OFFICIALS_DIRECTORY.mayor },
               { key: "Commissioner", data: OFFICIALS_DIRECTORY.commissioner },
-              { key: "Ward Admin", data: useWardAdminProfile() },
+              { key: "Ward Admin", data: wardAdminProfile },
             ].map(({ key, data }) => {
               const IconComponent = data.icon;
               return (

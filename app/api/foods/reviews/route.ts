@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
 
 async function getAuthenticatedUser() {
   const cookieStore = await cookies();
@@ -10,46 +10,6 @@ async function getAuthenticatedUser() {
   const session = await verifyAuthToken(token);
   if (!session?.userId) return null;
   return session;
-}
-
-async function isUserAdmin(session: { userId?: string; email?: string } | null): Promise<boolean> {
-  // 1. Check admin cookies if present
-  try {
-    const cookieStore = await cookies();
-    const adminSession =
-      cookieStore.get("admin_session")?.value ||
-      cookieStore.get("admin_token")?.value;
-    if (adminSession) {
-      return true;
-    }
-  } catch {
-    // Cookie store read error
-  }
-
-  if (!session) return false;
-
-  const email = session.email?.trim().toLowerCase();
-
-  // 2. Direct recognized admin email pattern
-  if (email === "admin@avadi.city" || email?.endsWith("@avadi.city")) {
-    return true;
-  }
-
-  // 3. Check against admins table in database
-  try {
-    const adminRows: any = await prisma.$queryRawUnsafe(
-      `SELECT id FROM admins WHERE LOWER(email) = LOWER(?) OR id = ? LIMIT 1`,
-      email || "",
-      session.userId || ""
-    );
-    if (Array.isArray(adminRows) && adminRows.length > 0) {
-      return true;
-    }
-  } catch {
-    // If admins table query fails or does not exist
-  }
-
-  return false;
 }
 
 export async function GET(request: Request) {

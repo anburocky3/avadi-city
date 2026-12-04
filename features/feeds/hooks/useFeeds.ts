@@ -15,9 +15,14 @@ export const FEEDS_QUERY_KEY = ["feeds"] as const;
 export function useFeeds(
   authUser: AuthUser | null | undefined,
   isAuthenticated: boolean,
+  options?: { enabled?: boolean },
 ) {
   const queryClient = useQueryClient();
-  const feedsQuery = useQuery({ queryKey: FEEDS_QUERY_KEY, queryFn: getFeeds });
+  const feedsQuery = useQuery({
+    queryKey: FEEDS_QUERY_KEY,
+    queryFn: getFeeds,
+    enabled: options?.enabled ?? true,
+  });
 
   const createMutation = useMutation({
     mutationFn: createFeed,
@@ -87,6 +92,7 @@ export function useFeeds(
   return {
     feeds: feedsQuery.data || [],
     isLoadingFeeds: feedsQuery.isLoading,
+    isFeedsError: feedsQuery.isError,
     refreshFeeds: async () => {
       await feedsQuery.refetch();
     },

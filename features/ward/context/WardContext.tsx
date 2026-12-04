@@ -22,8 +22,8 @@ export function WardProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const { authUser, isLoadingAuth, isAuthenticated, updateProfile, logout } = useAuth();
   const { overrideWardId, setOverrideWardId } = useWardStore();
-  const feeds = useFeeds(authUser, isAuthenticated);
-  const complaints = useComplaints();
+  const feeds = useFeeds(authUser, isAuthenticated, { enabled: false });
+  const complaints = useComplaints({ enabled: false });
   const volunteers = useVolunteers();
   const bloodRequests = useBloodRequests(authUser?.bloodGroup);
   const localServices = useLocalServices();

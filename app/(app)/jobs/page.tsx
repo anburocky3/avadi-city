@@ -41,7 +41,7 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
     }
   }
 
-  const { jobs, userApplications, appliedCompanies } =
+  const { jobs, userApplications, appliedCompanies, hasLoadError } =
     await getJobsPageData(user);
 
   return (
@@ -58,6 +58,7 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
         initialTab={requestedTab}
         initialApplications={userApplications}
         initialAppliedCompanies={appliedCompanies}
+        hasLoadError={hasLoadError}
       />
     </Suspense>
   );

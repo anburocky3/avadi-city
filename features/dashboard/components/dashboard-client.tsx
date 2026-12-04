@@ -30,7 +30,6 @@ import {
 import {
   Card,
   Badge,
-  SkeletonLoader,
   Modal,
 } from "@/components/shared-components";
 import {
@@ -41,6 +40,7 @@ import {
 import { trackEvent } from "@/lib/analytics";
 import { Route } from "next";
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import type { Alert } from "@/features/notifications/types";
 import { useNotification } from "@/features/notifications/context/NotificationContext";
 import { useWard } from "@/features/ward";
@@ -82,13 +82,13 @@ export const DashboardClient: React.FC = () => {
   const t = useTranslations();
   const locale = useLocale();
 
-  const { activeWard, complaints } = useWard();
+  const { activeWard } = useWard();
+  const { complaints } = useComplaints();
   const { alerts, dismissedAlerts, dismissAlert, markAlertAsRead } =
     useNotification();
-  const { isLoadingAuth, authUser } = useAuth();
+  const { authUser } = useAuth();
 
   // Component States
-  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
   const [isHeritageModalOpen, setIsHeritageModalOpen] =
@@ -129,35 +129,12 @@ export const DashboardClient: React.FC = () => {
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await refreshWeather(true);
-    setTimeout(() => {
+    try {
+      await refreshWeather(true);
+    } finally {
       setIsRefreshing(false);
-    }, 500);
+    }
   };
-
-  if (isLoadingAuth || isLoading) {
-    return (
-      <div className="p-4 md:p-6 space-y-6 max-w-4xl mx-auto md:max-w-full">
-        <div className="flex items-center justify-between pb-2">
-          <div className="space-y-2 w-1/3">
-            <div className="h-6 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
-            <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded animate-pulse w-2/3" />
-          </div>
-          <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-800 animate-pulse" />
-        </div>
-        <div className="h-40 bg-slate-200 dark:bg-slate-800 rounded-2xl animate-pulse" />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-24 bg-slate-200 dark:bg-slate-800 rounded-2xl animate-pulse"
-            />
-          ))}
-        </div>
-        <SkeletonLoader type="card" count={2} />
-      </div>
-    );
-  }
 
   return (
     <div className="p-4 md:p-6 max-w-4xl lg:max-w-full mx-auto space-y-6">

@@ -590,9 +590,9 @@ export const NotificationClient: React.FC = () => {
         )}
 
       {/* Alerts Feed */}
-      <AnimatePresence mode="wait">
-        {filteredAlerts.length > 0 ? (
-          <div className="space-y-3.5">
+      {filteredAlerts.length > 0 ? (
+        <div className="space-y-3.5">
+          <AnimatePresence>
             {filteredAlerts.map((alert) => {
               const isUnread = !readAlerts.includes(alert.id);
               const affectedLabel = Array.isArray(alert.affectedWards)
@@ -662,20 +662,20 @@ export const NotificationClient: React.FC = () => {
                 </motion.div>
               );
             })}
-          </div>
-        ) : totalItemsCount === 0 && activeCategory !== "Claims" ? (
-          <EmptyState
-            icon={Rss}
-            title="All quiet here"
-            description="There are no active notifications or contact requests matching your filters."
-            actionText="Clear Filters"
-            onAction={() => {
-              setActiveCategory("All");
-              setSubscribeMyWard(false);
-            }}
-          />
-        ) : null}
-      </AnimatePresence>
+          </AnimatePresence>
+        </div>
+      ) : totalItemsCount === 0 && activeCategory !== "Claims" ? (
+        <EmptyState
+          icon={Rss}
+          title="All quiet here"
+          description="There are no active notifications or contact requests matching your filters."
+          actionText="Clear Filters"
+          onAction={() => {
+            setActiveCategory("All");
+            setSubscribeMyWard(false);
+          }}
+        />
+      ) : null}
 
       {/* PROOF PHOTO EXPANDED MODAL */}
       {previewPhoto && (

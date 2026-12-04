@@ -17,6 +17,7 @@ import { useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import type { Route } from "next";
 import useToast from "@/hooks/useToast";
 
 // Safe JSON parser: guards against HTML error pages returned by server/proxy.
@@ -360,7 +361,11 @@ export default function LoginPage() {
 
                   <div className="flex justify-end pt-1">
                     <Link
-                      href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                      href={
+                        (email
+                          ? `/forgot-password?email=${encodeURIComponent(email)}`
+                          : "/forgot-password") as Route
+                      }
                       className="text-xs font-bold text-primary hover:underline cursor-pointer"
                     >
                       Forgot Password?

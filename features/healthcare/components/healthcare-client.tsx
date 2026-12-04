@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   HeartPulse,
@@ -30,7 +31,6 @@ import {
   Badge,
   Modal,
   EmptyState,
-  SkeletonLoader,
 } from "@/components/shared-components";
 import {
   checkFacilityOpenStatus,
@@ -52,6 +52,7 @@ export interface FilterCategory {
 
 export interface HealthcareClientProps {
   initialFacilities: HealthcareFacility[];
+  hasError?: boolean;
 }
 
 // Category filter configuration
@@ -103,6 +104,8 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
         <img
           src={facility.imageUrl}
           alt={facility.name}
+          loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
         />
 
@@ -271,7 +274,9 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
 
 export const HealthcareClient: React.FC<HealthcareClientProps> = ({
   initialFacilities,
+  hasError = false,
 }) => {
+  const router = useRouter();
   const t = useTranslations("healthcare");
   const { activeWard } = useWard();
 
@@ -280,7 +285,6 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
   const [openNowOnly, setOpenNowOnly] = useState<boolean>(false);
   const [selectedFacility, setSelectedFacility] =
     useState<HealthcareFacility | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // User location: defaults to active ward coordinates, enhanced via browser geolocation if granted
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number }>(
@@ -322,15 +326,6 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
     },
     [],
   );
-
-  // Smooth filter simulation trigger
-  useEffect(() => {
-    setIsLoading(true);
-    const timer = setTimeout(() => {
-      setIsLoading(false);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [selectedCategory, openNowOnly]);
 
   // Helper to calculate distance in km for a facility
   const getFacilityDistance = useCallback(
@@ -536,9 +531,35 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
           </div>
         </div>
 
-        <AnimatePresence mode="wait">
-          {isLoading ? (
-            <SkeletonLoader type="card" count={3} />
+        <AnimatePresence>
+          {hasError ? (
+            <motion.div
+              key="error"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+            >
+              <EmptyState
+                icon={ShieldAlert}
+                title="Unable to Load Healthcare Facilities"
+                description="There was a temporary problem loading healthcare listings from the database. Please refresh or try again later."
+                actionText="Refresh Page"
+                onAction={() => window.location.reload()}
+              />
+            </motion.div>
+          ) : initialFacilities.length === 0 ? (
+            <motion.div
+              key="empty-db"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+            >
+              <EmptyState
+                icon={HeartPulse}
+                title="No Healthcare Facilities Listed Yet"
+                description="Approved hospitals, clinics, pharmacies, and diagnostics centres in Avadi will appear here once submitted."
+                actionText="Add Healthcare Facility"
+                onAction={() => router.push("/healthcare/create")}
+              />
+            </motion.div>
           ) : filteredFacilities.length > 0 ? (
             <motion.div
               key="facilities-grid"

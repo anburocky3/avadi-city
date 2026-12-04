@@ -1,12 +1,13 @@
 "use client";
 
 import React from "react";
-import { Complaint, useWard } from "@/context/wardContext";
+import { Complaint } from "@/context/wardContext";
+import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import { useParams } from "next/navigation";
 import ComplaintList from "@/features/complaints/components/ComplaintList";
 
 export default function NearbyComplaintsPageClient() {
-  const { complaints } = useWard();
+  const { complaints } = useComplaints();
   const params = useParams();
 
   // Extract "22" from "w22"

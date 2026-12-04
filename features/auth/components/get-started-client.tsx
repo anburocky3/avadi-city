@@ -559,8 +559,7 @@ export default function GetStartedClient() {
         {/* Main Content Area */}
         <div className="flex-1 px-6 py-6 overflow-y-auto">
           <AnimatePresence mode="wait">
-            {/* STEP 1: CONTACT DETAILS & INLINE OTP VERIFICATION */}
-            {step === "contact" && (
+            {step === "contact" ? (
               <motion.div
                 key="step1"
                 initial={{ opacity: 0, x: 20 }}
@@ -792,10 +791,7 @@ export default function GetStartedClient() {
                   </form>
                 )}
               </motion.div>
-            )}
-
-            {/* STEP 2: PERSONAL DETAILS & PASSWORD */}
-            {step === "personal" && (
+            ) : step === "personal" ? (
               <motion.div
                 key="step2"
                 initial={{ opacity: 0, x: 20 }}
@@ -980,10 +976,7 @@ export default function GetStartedClient() {
                   </div>
                 </form>
               </motion.div>
-            )}
-
-            {/* STEP 3: WARD & LOCATION SELECTION */}
-            {step === "location" && (
+            ) : (
               <motion.div
                 key="location"
                 initial={{ opacity: 0, x: 20 }}

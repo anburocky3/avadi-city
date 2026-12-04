@@ -3,7 +3,6 @@ import {
   DonationStatus,
   DonationReport,
 } from "@/types/donation";
-import { seedDonationRequests } from "@/data/seed";
 
 const STORAGE_KEY = "avadi_donation_requests";
 const DRAFT_KEY = "avadi_donation_draft";
@@ -15,18 +14,17 @@ class DonationService {
 
   private getStored(): DonationRequest[] {
     if (!this.isBrowser()) {
-      return seedDonationRequests;
+      return [];
     }
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (!data) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(seedDonationRequests));
-        return seedDonationRequests;
+        return [];
       }
       return JSON.parse(data) as DonationRequest[];
     } catch (e) {
       console.error("Failed to read donation requests from localStorage:", e);
-      return seedDonationRequests;
+      return [];
     }
   }
 
@@ -43,20 +41,22 @@ class DonationService {
    * Syncs donation requests with MySQL database via /api/donations
    */
   public async syncWithDb(): Promise<DonationRequest[]> {
-    if (!this.isBrowser()) return this.getStored();
-    try {
-      const res = await fetch("/api/donations");
-      if (res.ok) {
-        const data = (await res.json()) as DonationRequest[];
-        if (Array.isArray(data) && data.length > 0) {
-          this.saveStored(data);
-          return data;
-        }
-      }
-    } catch (e) {
-      console.warn("Could not sync donations with database, using local cache:", e);
+    if (!this.isBrowser()) return [];
+    const res = await fetch(`/api/donations?_t=${Date.now()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(
+        errData.error || "Failed to load donation requests from database",
+      );
     }
-    return this.getStored();
+    const data = (await res.json()) as DonationRequest[];
+    if (Array.isArray(data)) {
+      this.saveStored(data);
+      return data;
+    }
+    throw new Error("Invalid donation response received from server");
   }
 
   public list(): DonationRequest[] {

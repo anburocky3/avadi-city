@@ -5,6 +5,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import { validateImageFile } from "@/lib/api-utils";
 
 // GET — List claims for the authenticated user
 // ?role=owner  → incoming claims where I am the item owner (my items)
@@ -26,7 +27,12 @@ export async function GET(request: Request) {
     const itemId = searchParams.get("itemId");
     const statusFilter = searchParams.get("status"); // PENDING | ACCEPTED | REJECTED
 
-    const where: any =
+    const where: {
+      requesterId?: string;
+      ownerId?: string;
+      lostFoundItemId?: string;
+      status?: string;
+    } =
       role === "requester"
         ? { requesterId: session.userId }
         : { ownerId: session.userId };
@@ -135,10 +141,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // Validate image mime type
-    if (!imageFile.type.startsWith("image/")) {
+    // Validate image mime type and size (blocks SVG XSS and >5MB uploads)
+    const imgValidation = validateImageFile(imageFile);
+    if (!imgValidation.ok) {
       return NextResponse.json(
-        { message: "The uploaded proof file must be a valid image." },
+        { message: imgValidation.error },
         { status: 400 },
       );
     }
@@ -146,17 +153,15 @@ export async function POST(request: Request) {
     // Upload to Cloudflare R2
     let imageUrl: string | null = null;
     try {
-      const inputBuffer = Buffer.from(await imageFile.arrayBuffer());
-      const rawExt = imageFile.type.split("/")[1] || "jpg";
-      const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-      const fileKey = `lost-found-claims/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
+      const inputBuffer = Buffer.from(await imgValidation.file.arrayBuffer());
+      const fileKey = `lost-found-claims/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${imgValidation.ext}`;
 
       await r2Client.send(
         new PutObjectCommand({
           Bucket: BUCKET_NAME,
           Key: fileKey,
           Body: inputBuffer,
-          ContentType: imageFile.type,
+          ContentType: imgValidation.mimeType,
         }),
       );
 

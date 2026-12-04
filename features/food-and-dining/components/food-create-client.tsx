@@ -27,7 +27,8 @@ import {
 } from "lucide-react";
 import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
-import avadiWardsData from "@/data/avadi-wards.json";
+import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
+import dynamic from "next/dynamic";
 import {
   VegSymbol,
   NonVegSymbol,
@@ -36,15 +37,32 @@ import {
   DairyFreeSymbol,
   EggFreeSymbol,
 } from "@/components/food-icons";
-import { TimePickerDropdown } from "@/components/ui/TimePickerDropdown";
-import "leaflet/dist/leaflet.css";
-import MapLocationPicker from "@/components/ui/MapLocationPicker";
-import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
 import {
+  ALL_AVADI_STREETS,
+  getAvadiStreetCoordinates,
+  StreetItem,
+} from "@/lib/wards";
+import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
+import { areImageFilesIdentical } from "@/lib/food-images";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
+
+const MapLocationPicker = dynamic(
+  () => import("@/components/ui/MapLocationPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-64 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400">
+        Loading map...
+      </div>
+    ),
+  },
+);
 
 const DIETARY_OPTIONS = [
   "Vegetarian",
@@ -264,7 +282,10 @@ export default function FoodNewListingWizardPage() {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [streetArea, setStreetArea] = useState("");
-  const [ward, setWard] = useState<number>(activeWard?.id || 1);
+  const [ward, setWard] = useState<number | null>(activeWard?.id || null);
+  const [wardVerified, setWardVerified] = useState<boolean>(
+    Boolean(activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48),
+  );
   const [latitude, setLatitude] = useState<number>(13.1169);
   const [longitude, setLongitude] = useState<number>(80.0972);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -283,6 +304,7 @@ export default function FoodNewListingWizardPage() {
 
   const [menuImageFile, setMenuImageFile] = useState<File | null>(null);
   const [menuImagePreview, setMenuImagePreview] = useState<string | null>(null);
+  const [isDuplicateMenuImage, setIsDuplicateMenuImage] = useState(false);
 
   // Popular items state
   const [popularItems, setPopularItems] = useState<string[]>([]);
@@ -315,13 +337,20 @@ export default function FoodNewListingWizardPage() {
   const [isResolvingCoords, setIsResolvingCoords] = useState(false);
   const coordAbortRef = useRef<AbortController | null>(null);
   const coordRequestIdRef = useRef(0);
+  const hasUserSelectedLocationRef = useRef(false);
 
   // Sync ward if activeWard loads later and user hasn't selected another
   useEffect(() => {
-    if (activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48) {
+    if (
+      !hasUserSelectedLocationRef.current &&
+      activeWard?.id &&
+      activeWard.id >= 1 &&
+      activeWard.id <= 48
+    ) {
       setWard((currentWard) =>
-        currentWard === 1 ? activeWard.id : currentWard,
+        currentWard === null || currentWard === 1 ? activeWard.id : currentWard,
       );
+      setWardVerified(true);
     }
   }, [activeWard?.id]);
 
@@ -355,6 +384,7 @@ export default function FoodNewListingWizardPage() {
   const handleStreetSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const searchTerm = e.target.value;
     setStreetQuery(searchTerm);
+    setStreetArea(stripWardSuffix(searchTerm));
     setSelectedStreetItem(null);
     coordAbortRef.current?.abort();
     setIsResolvingCoords(false);
@@ -363,19 +393,20 @@ export default function FoodNewListingWizardPage() {
       setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
     }
 
-    if (!searchTerm.trim()) {
+    if (handleCoordAutoInputChange(searchTerm)) {
       setStreetResults([]);
       return;
     }
 
-    if (parseCoordinateInput(searchTerm).kind !== "none") {
+    const filterTerm = stripWardSuffix(searchTerm);
+    if (!filterTerm.trim()) {
       setStreetResults([]);
       return;
     }
 
     // 1. Search in explicitly provided streets list
     const directMatches = ALL_AVADI_STREETS.filter((item) =>
-      item.streetName.toLowerCase().includes(searchTerm),
+      item.streetName.toLowerCase().includes(filterTerm.toLowerCase().trim()),
     );
 
     if (directMatches.length > 0) {
@@ -387,8 +418,8 @@ export default function FoodNewListingWizardPage() {
   };
 
   // Resolve pasted or typed lat/lng coordinates inside the Street / Area input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(streetQuery);
+  const handleCoordinateSearch = async (rawInput: string = streetQuery) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -409,6 +440,7 @@ export default function FoodNewListingWizardPage() {
     coordAbortRef.current = controller;
     const requestId = ++coordRequestIdRef.current;
 
+    hasUserSelectedLocationRef.current = true;
     setIsResolvingCoords(true);
     setStreetResults([]);
     setMapError(null);
@@ -425,10 +457,18 @@ export default function FoodNewListingWizardPage() {
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
-      setStreetQuery(resolved.locationName);
+      setStreetQuery(resolved.displayLocation);
       setStreetArea(resolved.locationName);
       setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
       setSelectedStreetItem(resolved.streetRecord);
+      if (!resolved.wardVerified) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          streetArea:
+            "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        }));
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -440,12 +480,70 @@ export default function FoodNewListingWizardPage() {
     }
   };
 
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
   const handleSelectStreetItem = (item: StreetItem) => {
+    hasUserSelectedLocationRef.current = true;
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsResolvingCoords(false);
     setSelectedStreetItem(item);
-    setStreetQuery(item.streetName);
+    setStreetQuery(formatLocationWithWard(item.streetName, item.wardNo, true));
     setStreetResults([]);
     setWard(item.wardNo);
+    setWardVerified(true);
     setStreetArea(item.streetName);
+    const coords = getAvadiStreetCoordinates(item);
+    setLatitude(coords.lat);
+    setLongitude(coords.lng);
+    setMapError(null);
+  };
+
+  // Resolve street/area name & ward whenever marker is dragged, clicked, or set via GPS
+  const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    hasUserSelectedLocationRef.current = true;
+    setIsResolvingCoords(true);
+    setStreetResults([]);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setStreetQuery(resolved.displayLocation);
+      setStreetArea(resolved.locationName);
+      setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      setSelectedStreetItem(resolved.streetRecord);
+      setFieldErrors((prev) => ({
+        ...prev,
+        streetArea: resolved.wardVerified
+          ? ""
+          : "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+      }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
+    }
   };
 
   // Filter Location Suggestions solely and strictly from @avadi-wards.json
@@ -514,7 +612,33 @@ export default function FoodNewListingWizardPage() {
   };
 
   // Image Upload Handlers
-  const handleShopImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const checkDuplicateImages = async (
+    nextShopFile: File | null,
+    nextMenuFile: File | null,
+  ) => {
+    if (!nextShopFile || !nextMenuFile) {
+      setIsDuplicateMenuImage(false);
+      return false;
+    }
+
+    const isDup = await areImageFilesIdentical(nextShopFile, nextMenuFile);
+    setIsDuplicateMenuImage(isDup);
+    if (isDup) {
+      const msg =
+        "Menu card image cannot be the same as the shop photo. Please upload a separate menu image or leave it optional.";
+      setFieldErrors((prev) => ({ ...prev, menuImage: msg }));
+      toast.error(msg);
+    } else {
+      setFieldErrors((prev) =>
+        prev.menuImage ? { ...prev, menuImage: "" } : prev,
+      );
+    }
+    return isDup;
+  };
+
+  const handleShopImageChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -535,6 +659,7 @@ export default function FoodNewListingWizardPage() {
     if (fieldErrors.shopImage) {
       setFieldErrors((prev) => ({ ...prev, shopImage: "" }));
     }
+    await checkDuplicateImages(file, menuImageFile);
   };
 
   const handleRemoveShopImage = () => {
@@ -543,10 +668,16 @@ export default function FoodNewListingWizardPage() {
     }
     setShopImageFile(null);
     setShopImagePreview(null);
+    setIsDuplicateMenuImage(false);
+    if (fieldErrors.menuImage) {
+      setFieldErrors((prev) => ({ ...prev, menuImage: "" }));
+    }
     if (shopFileInputRef.current) shopFileInputRef.current.value = "";
   };
 
-  const handleMenuImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMenuImageChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -564,9 +695,7 @@ export default function FoodNewListingWizardPage() {
     }
     setMenuImageFile(file);
     setMenuImagePreview(URL.createObjectURL(file));
-    if (fieldErrors.menuImage) {
-      setFieldErrors((prev) => ({ ...prev, menuImage: "" }));
-    }
+    await checkDuplicateImages(shopImageFile, file);
   };
 
   const handleRemoveMenuImage = () => {
@@ -575,6 +704,10 @@ export default function FoodNewListingWizardPage() {
     }
     setMenuImageFile(null);
     setMenuImagePreview(null);
+    setIsDuplicateMenuImage(false);
+    if (fieldErrors.menuImage) {
+      setFieldErrors((prev) => ({ ...prev, menuImage: "" }));
+    }
     if (menuFileInputRef.current) menuFileInputRef.current.value = "";
   };
 
@@ -664,8 +797,12 @@ export default function FoodNewListingWizardPage() {
       errors.email = "Please enter a valid email address.";
     }
 
-    if (!streetArea.trim()) {
+    const cleanArea = (streetArea || stripWardSuffix(streetQuery)).trim();
+    if (!cleanArea) {
       errors.streetArea = "Street / Area is required.";
+    } else if (!wardVerified || !ward || ward < 1 || ward > 48) {
+      errors.streetArea =
+        "Ward Unverified — please select a verified Avadi street or adjust the map pin to match a known ward.";
     }
 
     if (!ward || ward < 1 || ward > 48) {
@@ -724,8 +861,9 @@ export default function FoodNewListingWizardPage() {
       errors.shopImage = "Shop Image is mandatory.";
     }
 
-    if (!menuImageFile) {
-      errors.menuImage = "Menu Card Image is mandatory.";
+    if (menuImageFile && isDuplicateMenuImage) {
+      errors.menuImage =
+        "Menu card image cannot be the same as the shop photo. Please upload a separate menu image or remove it.";
     }
 
     if (isLateNight) {
@@ -742,7 +880,9 @@ export default function FoodNewListingWizardPage() {
     return Object.keys(errors).length === 0;
   };
 
-  const isStep3Ready = Boolean(shopImageFile && menuImageFile && termsAccepted);
+  const isStep3Ready = Boolean(
+    shopImageFile && !isDuplicateMenuImage && termsAccepted,
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -778,7 +918,7 @@ export default function FoodNewListingWizardPage() {
         .join(", ");
       formData.append("address", fullAddress);
       formData.append("areaLandmark", streetArea.trim());
-      formData.append("ward", ward.toString());
+      formData.append("ward", (ward || "").toString());
       if (latitude) formData.append("latitude", latitude.toString());
       if (longitude) formData.append("longitude", longitude.toString());
 
@@ -1187,12 +1327,15 @@ export default function FoodNewListingWizardPage() {
                     id="shop-street-input"
                     type="text"
                     value={streetQuery}
+                    onPaste={markStreetPasted}
+                    onBlur={() => handleCoordAutoInputBlur(streetQuery)}
                     onChange={handleStreetSearchChange}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
                         e.stopPropagation();
-                        void handleCoordinateSearch();
+                        cancelPendingCoordSearch();
+                        void handleCoordinateSearch(e.currentTarget.value);
                       }
                     }}
                     placeholder="Type street, area, or paste coordinates (e.g. 13.1147, 80.1010)..."
@@ -1205,7 +1348,10 @@ export default function FoodNewListingWizardPage() {
                   />
                   <button
                     type="button"
-                    onClick={() => void handleCoordinateSearch()}
+                    onClick={() => {
+                      cancelPendingCoordSearch();
+                      void handleCoordinateSearch();
+                    }}
                     aria-label="Search street or coordinates"
                     className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-primary transition cursor-pointer"
                   >
@@ -1288,13 +1434,16 @@ export default function FoodNewListingWizardPage() {
                   defaultLat={latitude}
                   defaultLng={longitude}
                   onLocationSelect={(lat, lng) => {
+                    hasUserSelectedLocationRef.current = true;
                     setLatitude(lat);
                     setLongitude(lng);
                     setMapError(null);
+                    setStreetResults([]);
+                    if (fieldErrors.streetArea) {
+                      setFieldErrors((prev) => ({ ...prev, streetArea: "" }));
+                    }
                   }}
-                  onReverseGeocode={() => {
-                    // Optional: You can implement reverse geocoding here if needed
-                  }}
+                  onReverseGeocode={handleMapReverseGeocode}
                   onError={(msg) => setMapError(msg)}
                 />
                 {mapError && (
@@ -1308,6 +1457,15 @@ export default function FoodNewListingWizardPage() {
                     <span className="font-semibold text-slate-700 dark:text-slate-300">
                       {latitude.toFixed(5)}, {longitude.toFixed(5)}
                     </span>
+                    {wardVerified && ward ? (
+                      <span className="ml-2 font-bold text-primary">
+                        (Ward {ward})
+                      </span>
+                    ) : (
+                      <span className="ml-2 font-bold text-amber-600 dark:text-amber-400">
+                        (Ward Unverified)
+                      </span>
+                    )}
                   </p>
                 )}
               </div>
@@ -1498,10 +1656,13 @@ export default function FoodNewListingWizardPage() {
             <div className="space-y-6 animate-in fade-in duration-200">
               {/* Upload Grid: Shop Photo & Menu Card */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* 1. Shop Image (MANDATORY) */}
+                {/* 1. Shop Image (REQUIRED) */}
                 <div className="space-y-2">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                    Shop Image <span className="text-rose-500">*</span>
+                    Shop Photo <span className="text-rose-500">*</span>{" "}
+                    <span className="text-[11px] font-semibold text-rose-500">
+                      (Required)
+                    </span>
                   </label>
                   {shopImagePreview ? (
                     <div className="relative w-full h-48 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
@@ -1557,10 +1718,13 @@ export default function FoodNewListingWizardPage() {
                   )}
                 </div>
 
-                {/* 2. Menu Card Image (MANDATORY) */}
+                {/* 2. Menu Card Image (OPTIONAL) */}
                 <div className="space-y-2">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                    Menu Card Image <span className="text-rose-500">*</span>
+                    Menu Card Image{" "}
+                    <span className="text-xs font-normal text-slate-400">
+                      (Optional)
+                    </span>
                   </label>
                   {menuImagePreview ? (
                     <div className="relative w-full h-48 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
@@ -1592,10 +1756,10 @@ export default function FoodNewListingWizardPage() {
                         <FileText size={22} />
                       </div>
                       <p className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
-                        Upload Menu Card *
+                        Upload Menu Card (Optional)
                       </p>
                       <p className="text-[11px] text-slate-400 mt-1">
-                        JPG, PNG, WebP up to 5MB
+                        Separate menu photo if available (JPG, PNG, WebP up to 5MB)
                       </p>
                     </div>
                   )}

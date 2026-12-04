@@ -1,3 +1,5 @@
+"use client";
+
 import { AnimatePresence, animate, motion } from "framer-motion";
 import {
   LucideIcon,
@@ -9,10 +11,7 @@ import {
   ChevronRight,
   Sparkles,
 } from "lucide-react";
-import { title, exit } from "process";
-import React from "react";
-import { useEffect, useState } from "react";
-import { size } from "zod";
+import React, { useEffect, useState } from "react";
 
 export interface GuideStep {
   stepTag: string;

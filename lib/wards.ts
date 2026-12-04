@@ -16,13 +16,49 @@ export interface WardRecord {
   streets: { value: string; text: string }[] | string[];
 }
 
+export type WardDetectionConfidence =
+  | "polygon"
+  | "boundary-edge"
+  | "explicit"
+  | "street-exact"
+  | "locality"
+  | "unverified";
+
+export interface WardDetectionResult {
+  wardNo: number | null;
+  wardVerified: boolean;
+  confidence: WardDetectionConfidence;
+  matchedReason: string;
+  boundaryCandidates?: number[];
+}
+
+export interface WardBoundaryPolygon {
+  wardNo: number;
+  name?: string;
+  geometry: {
+    type: "Polygon" | "MultiPolygon";
+    coordinates: number[][][] | number[][][][];
+  };
+}
+
+/**
+ * Authoritative Avadi Corporation ward boundary GeoJSON polygons when available.
+ * Note: `data/avadi-wards.json` currently stores official ward codes and street registries
+ * (no polygon geometries are bundled in this workspace). Populate this array or pass
+ * polygons into `detectAvadiWard(..., { boundaryPolygons })` to enable point-in-polygon matching.
+ */
+export const WARD_BOUNDARY_POLYGONS: WardBoundaryPolygon[] = [];
+
 export interface DetectedLocation {
   streetName: string;
   address: string;
-  wardNo: number;
+  wardNo: number | null;
+  wardVerified: boolean;
+  confidence: WardDetectionConfidence;
   lat: number;
   lng: number;
   matchedReason?: string;
+  boundaryCandidates?: number[];
 }
 
 // Flatten all streets from all wards into a single searchable array
@@ -94,10 +130,10 @@ export const AVADI_AREA_WARD_MAPPINGS: {
   { regex: /thendral\s*nagar/i, ward: 9, name: "Thendral Nagar" },
   { regex: /jak\s*nagar|pachaiamman\s*nagar/i, ward: 10, name: "JAK Nagar" },
   { regex: /poompozhil|poompuzhlil/i, ward: 11, name: "Poompozhil Nagar" },
-  { regex: /kovilpadagai|koilpadagai/i, ward: 12, name: "Kovilpadagai" },
-  { regex: /murugappa|hvf\s*road/i, ward: 13, name: "HVF Road / Murugappa" },
+  { regex: /kovilpadagai|koilpadagai|kovilpathagaa?i|koilpathagai/i, ward: 12, name: "Kovilpadagai" },
+  { regex: /murugappa|h\.?v\.?f\.?\s*road/i, ward: 13, name: "HVF Road / Murugappa" },
   {
-    regex: /kakkanji\s*nagar|sastry\s*nagar/i,
+    regex: /kakkanji\s*nagar|sastry\s*nagar|sastri\s*nagar|thanakila/i,
     ward: 15,
     name: "Kakkanji Nagar / Sastry Nagar",
   },
@@ -112,22 +148,22 @@ export const AVADI_AREA_WARD_MAPPINGS: {
     ward: 18,
     name: "Charles Nagar / Cholan Nagar",
   },
-  { regex: /thandurai/i, ward: 19, name: "Thandurai" },
+  { regex: /thandurai|vallalar\s*nagar/i, ward: 19, name: "Thandurai / Vallalar Nagar" },
   {
     regex: /dhanalakshmi\s*nagar|senthamil\s*nagar/i,
     ward: 21,
     name: "Senthamil Nagar",
   },
   {
-    regex: /sindhu\s*nagar|kavarapalayam/i,
+    regex: /sindhu?\s*nagar|kavarapalayam/i,
     ward: 22,
     name: "Sindhu Nagar / Kavarapalayam",
   },
   { regex: /bakthavachalapuram/i, ward: 23, name: "Bakthavachalapuram" },
   {
-    regex: /nagammai\s*nagar|jyothi\s*nagar/i,
+    regex: /nagammai\s*nagar|jyothi\s*nagar|anthony\s*nagar/i,
     ward: 24,
-    name: "Nagammai Nagar",
+    name: "Nagammai Nagar / Jyothi Nagar",
   },
   {
     regex: /devi\s*nagar|vaishnavi\s*nagar/i,
@@ -141,9 +177,9 @@ export const AVADI_AREA_WARD_MAPPINGS: {
     name: "Cholambedu / KK Nagar",
   },
   {
-    regex: /manikandapuram|cholapuram/i,
+    regex: /manikandapuram|cholapuram|iyyappan\s*nagar/i,
     ward: 28,
-    name: "Manikandapuram / Cholapuram",
+    name: "Manikandapuram / Iyyappan Nagar",
   },
   {
     regex: /hanuman\s*nagar|vivekananda\s*nagar/i,
@@ -151,7 +187,7 @@ export const AVADI_AREA_WARD_MAPPINGS: {
     name: "Hanuman Nagar",
   },
   {
-    regex: /senthil\s*nagar|sri\s*nagar\s*colony/i,
+    regex: /senthil\s*nagar|sri\s*nagar\s*colony|srinagar\s*colony/i,
     ward: 30,
     name: "Senthil Nagar",
   },
@@ -161,18 +197,18 @@ export const AVADI_AREA_WARD_MAPPINGS: {
     name: "New Anna Nagar",
   },
   {
-    regex: /sri\s*sakthi\s*nagar|siva\s*sakthi/i,
+    regex: /sri\s*sakthi\s*nagar|siva\s*sakthi|sivasakthi\s*nagar/i,
     ward: 32,
     name: "Sri Sakthi Nagar",
   },
   {
-    regex: /reddypalayam|annanoor|konambedu/i,
+    regex: /reddypalayam|annanoor|annanur|konambedu|jothi\s*nagar/i,
     ward: 33,
     name: "Reddypalayam / Annanoor",
   },
   { regex: /jeeva\s*nagar|aadhiparasakthi/i, ward: 34, name: "Jeeva Nagar" },
   {
-    regex: /kannigapuram|nehru\s*bazar|gowripettai/i,
+    regex: /kannigapuram|nehru\s*bazar|gowripettai|annamalai\s*nagar|arundhathipuram/i,
     ward: 35,
     name: "Kannigapuram / Nehru Bazar",
   },
@@ -181,46 +217,242 @@ export const AVADI_AREA_WARD_MAPPINGS: {
     ward: 36,
     name: "Nandavanamettur",
   },
-  { regex: /sekkadu/i, ward: 37, name: "Sekkadu" },
-  { regex: /sri\s*devi\s*nagar/i, ward: 38, name: "Sri Devi Nagar" },
-  { regex: /ramaliingapuram/i, ward: 39, name: "Ramalingapuram" },
-  { regex: /tnhb/i, ward: 41, name: "TNHB Colony" },
+  { regex: /sekkadu|gopalapuram/i, ward: 37, name: "Sekkadu / Gopalapuram" },
+  { regex: /sri\s*devi\s*nagar|sridevi\s*nagar/i, ward: 38, name: "Sri Devi Nagar" },
+  { regex: /ramalii?ngapuram/i, ward: 39, name: "Ramalingapuram" },
+  { regex: /\btnhb\b/i, ward: 41, name: "TNHB Colony" },
   {
-    regex: /vasantham\s*nagar|thillai\s*nagar/i,
+    regex: /vasantham\s*nagar|thillai\s*nagar|rajbai\s*nagar/i,
     ward: 43,
     name: "Vasantham Nagar",
   },
   { regex: /kumran\s*nagar/i, ward: 44, name: "Kumran Nagar" },
   { regex: /ayyappan\s*nagar/i, ward: 45, name: "Ayyappan Nagar" },
   {
-    regex: /ananda\s*nagar|pudu\s*nagar|lazar\s*nagar/i,
+    regex: /ananda\s*nagar|pudu\s*nagar|lazar\s*nagar|pallavan\s*ng/i,
     ward: 46,
     name: "Ananda Nagar",
   },
   {
-    regex: /paruthipattu|sapthagiri\s*nagar|lakshmipuram/i,
+    regex: /paruthipattu|sapthagiri\s*nagar|lakshmipuram|sri\s*ram\s*nagar/i,
     ward: 47,
     name: "Paruthipattu",
   },
   {
-    regex: /govarthanagiri|govardhanagiri|srinivasa\s*nagar|aravind\s*nagar/i,
+    regex: /govarthanagiri|govardhanagiri|srinivasa\s*nagar|aravind\s*nagar|indira\s*nagar/i,
     ward: 48,
-    name: "Govarthanagiri",
+    name: "Govarthanagiri / Srinivasa Nagar",
   },
-  // Broader regional landmarks
-  { regex: /pattabiram/i, ward: 16, name: "Pattabiram" },
+  // Broader regional landmarks (checked after more specific micro-localities)
+  { regex: /pattabiram|pattbiram/i, ward: 17, name: "Pattabiram" },
   {
     regex: /thirumullaivoyal|t\.?m\.?\s*voyal/i,
     ward: 7,
     name: "Thirumullaivoyal",
   },
   { regex: /kamaraj\s*nagar/i, ward: 44, name: "Kamaraj Nagar" },
-  { regex: /gandhi\s*nagar/i, ward: 22, name: "Gandhi Nagar" },
+  { regex: /gandhi\s*nagar|gandhinagar/i, ward: 23, name: "Gandhi Nagar" },
   { regex: /anna\s*nagar/i, ward: 14, name: "Anna Nagar" },
 ];
 
+const POINT_ON_BOUNDARY_TOLERANCE_DEG = 0.00012;
+
+const GENERIC_STREET_TOKENS = new Set([
+  "avadi",
+  "poonamallee",
+  "mount",
+  "cth",
+  "chennai",
+  "tamil",
+  "nadu",
+  "main",
+  "cross",
+  "road",
+  "rd",
+  "street",
+  "st",
+  "salai",
+  "lane",
+  "avenue",
+  "ave",
+  "nagar",
+  "ng",
+  "colony",
+  "extn",
+  "extension",
+  "block",
+  "sector",
+  "phase",
+  "east",
+  "west",
+  "north",
+  "south",
+  "mig",
+  "lig",
+  "hig",
+]);
+
+function normalizeStreetForComparison(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\b(\d+)\s*(st|nd|rd|th)\b/g, "$1")
+    .replace(/\bst\b/g, "street")
+    .replace(/\brd\b/g, "road")
+    .replace(/\bng\b/g, "nagar")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractDistinctiveTokens(raw: string): string[] {
+  return normalizeStreetForComparison(raw)
+    .split(" ")
+    .filter((token) => token.length >= 3 && !GENERIC_STREET_TOKENS.has(token));
+}
+
+function pointToSegmentDistance(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (dx === 0 && dy === 0) {
+    return Math.hypot(px - x1, py - y1);
+  }
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function isPointNearRingEdge(
+  lat: number,
+  lng: number,
+  ring: number[][],
+  toleranceDeg = POINT_ON_BOUNDARY_TOLERANCE_DEG,
+): boolean {
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [lng1, lat1] = ring[i];
+    const [lng2, lat2] = ring[i + 1];
+    if (pointToSegmentDistance(lng, lat, lng1, lat1, lng2, lat2) <= toleranceDeg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPointInLinearRing(lat: number, lng: number, ring: number[][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    const intersects =
+      yi > lat !== yj > lat &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi + Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function classifyPointInPolygonRings(
+  lat: number,
+  lng: number,
+  rings: number[][][],
+): "outside" | "edge" | "inside" {
+  if (!rings.length || rings[0].length < 4) return "outside";
+  const [outer, ...holes] = rings;
+
+  if (isPointNearRingEdge(lat, lng, outer)) {
+    return "edge";
+  }
+  if (!isPointInLinearRing(lat, lng, outer)) {
+    return "outside";
+  }
+  for (const hole of holes) {
+    if (isPointNearRingEdge(lat, lng, hole)) {
+      return "edge";
+    }
+    if (isPointInLinearRing(lat, lng, hole)) {
+      return "outside";
+    }
+  }
+  return "inside";
+}
+
+export function detectWardFromPolygons(
+  lat: number,
+  lng: number,
+  polygons: WardBoundaryPolygon[] = WARD_BOUNDARY_POLYGONS,
+): { insideWards: number[]; edgeWards: number[] } {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || polygons.length === 0) {
+    return { insideWards: [], edgeWards: [] };
+  }
+
+  const insideWards = new Set<number>();
+  const edgeWards = new Set<number>();
+
+  for (const feature of polygons) {
+    if (feature.wardNo < 1 || feature.wardNo > 48) continue;
+    const polygonList =
+      feature.geometry.type === "Polygon"
+        ? [feature.geometry.coordinates as number[][][]]
+        : (feature.geometry.coordinates as number[][][][]);
+
+    for (const rings of polygonList) {
+      const status = classifyPointInPolygonRings(lat, lng, rings);
+      if (status === "edge") {
+        edgeWards.add(feature.wardNo);
+      } else if (status === "inside") {
+        insideWards.add(feature.wardNo);
+      }
+    }
+  }
+
+  return {
+    insideWards: [...insideWards],
+    edgeWards: [...edgeWards],
+  };
+}
+
+function extractExplicitWardNumber(text?: string): number | null {
+  if (!text) return null;
+  const match = text.match(/\bward[\s-]*(?:no\.?\s*)?([1-9]|[1-3]\d|4[0-8])\b/i);
+  return match ? Number(match[1]) : null;
+}
+
+function findLocalityMatches(
+  text: string | undefined,
+  allowedWards?: Set<number>,
+): { ward: number; name: string }[] {
+  if (!text?.trim()) return [];
+  const matches: { ward: number; name: string }[] = [];
+  const seenWards = new Set<number>();
+  for (const item of AVADI_AREA_WARD_MAPPINGS) {
+    if (allowedWards && !allowedWards.has(item.ward)) continue;
+    if (item.regex.test(text) && !seenWards.has(item.ward)) {
+      seenWards.add(item.ward);
+      matches.push({ ward: item.ward, name: item.name });
+    }
+  }
+  return matches;
+}
+
+export interface DetectWardOptions {
+  neighbourhood?: string;
+  residential?: string;
+  quarter?: string;
+  cityDistrict?: string;
+  amenity?: string;
+  boundaryPolygons?: WardBoundaryPolygon[];
+}
+
 /**
- * Intelligently detects the matching Avadi Ward based on road, suburb, and address details
+ * Detects the matching Avadi Ward using boundary polygons (when available),
+ * explicit ward tags, exact street+locality matching, and granular locality signals.
+ * Returns `wardNo: null` with `wardVerified: false` instead of inventing a default ward
+ * when coordinates cannot be matched confidently.
  */
 export function detectAvadiWard(
   road?: string,
@@ -228,52 +460,164 @@ export function detectAvadiWard(
   displayName?: string,
   lat?: number,
   lng?: number,
-): { wardNo: number; matchedReason: string } {
-  const combined =
-    `${road || ""} ${suburb || ""} ${displayName || ""}`.toLowerCase();
+  options?: DetectWardOptions,
+): WardDetectionResult {
+  const polygons = options?.boundaryPolygons ?? WARD_BOUNDARY_POLYGONS;
+  let boundaryAllowedSet: Set<number> | undefined;
 
-  // 1. Direct Street lookup in ALL_AVADI_STREETS if road has a specific name
-  if (road && road.trim().length >= 4) {
-    const cleanRoad = road
-      .toLowerCase()
-      .replace(/road|street|st|rd|salai|lane|nagar/gi, "")
-      .trim();
+  // 1. Authoritative coordinate-based point-in-polygon check (when polygons exist)
+  if (typeof lat === "number" && typeof lng === "number" && polygons.length > 0) {
+    const { insideWards, edgeWards } = detectWardFromPolygons(lat, lng, polygons);
+    if (insideWards.length === 1 && edgeWards.length === 0) {
+      const wardNo = insideWards[0];
+      return {
+        wardNo,
+        wardVerified: true,
+        confidence: "polygon",
+        matchedReason: `Boundary polygon match (Ward ${wardNo})`,
+      };
+    }
 
-    if (cleanRoad.length >= 3) {
-      const match = ALL_AVADI_STREETS.find((s) => {
-        const sClean = s.streetName
-          .toLowerCase()
-          .replace(/road|street|st|rd|salai|lane/gi, "")
-          .trim();
+    const candidates = Array.from(new Set([...insideWards, ...edgeWards]));
+    if (candidates.length === 1) {
+      const wardNo = candidates[0];
+      return {
+        wardNo,
+        wardVerified: true,
+        confidence: edgeWards.length > 0 ? "boundary-edge" : "polygon",
+        matchedReason: `Boundary edge polygon match (Ward ${wardNo})`,
+        boundaryCandidates: candidates,
+      };
+    }
+
+    if (candidates.length > 1) {
+      boundaryAllowedSet = new Set(candidates);
+    }
+  }
+
+  // 2. Explicit ward mention (e.g. "Ward 37") in granular address metadata
+  for (const field of [
+    options?.neighbourhood,
+    options?.residential,
+    options?.quarter,
+    suburb,
+    options?.cityDistrict,
+    displayName,
+  ]) {
+    const explicitWard = extractExplicitWardNumber(field);
+    if (
+      explicitWard !== null &&
+      (!boundaryAllowedSet || boundaryAllowedSet.has(explicitWard))
+    ) {
+      return {
+        wardNo: explicitWard,
+        wardVerified: true,
+        confidence: boundaryAllowedSet ? "boundary-edge" : "explicit",
+        matchedReason: `Explicit ward tag (Ward ${explicitWard})`,
+        ...(boundaryAllowedSet
+          ? { boundaryCandidates: [...boundaryAllowedSet] }
+          : {}),
+      };
+    }
+  }
+
+  // Collect locality evidence from granular tags (never invent from generic "Avadi" alone)
+  const localitySources = [
+    options?.neighbourhood,
+    options?.residential,
+    options?.quarter,
+    suburb,
+    options?.amenity,
+    road,
+    options?.cityDistrict,
+  ];
+  const localityCandidateWards = new Set<number>();
+  for (const src of localitySources) {
+    for (const match of findLocalityMatches(src, boundaryAllowedSet)) {
+      localityCandidateWards.add(match.ward);
+    }
+  }
+
+  // 3. Exact normalized municipal street lookup against avadi-wards.json
+  if (road && road.trim().length >= 3) {
+    const normRoad = normalizeStreetForComparison(road);
+    const distinctiveTokens = extractDistinctiveTokens(road);
+
+    if (distinctiveTokens.length > 0 && normRoad.length >= 4) {
+      const exactMatches = ALL_AVADI_STREETS.filter((s) => {
+        if (boundaryAllowedSet && !boundaryAllowedSet.has(s.wardNo)) {
+          return false;
+        }
+        const fullStreetNorm = normalizeStreetForComparison(s.streetName);
+        const primaryPart = normalizeStreetForComparison(
+          s.streetName.split(",")[0] || s.streetName,
+        );
         return (
-          sClean.length >= 3 &&
-          (sClean.includes(cleanRoad) || cleanRoad.includes(sClean))
+          fullStreetNorm === normRoad ||
+          (primaryPart.length >= 5 && primaryPart === normRoad)
         );
       });
 
-      if (match) {
+      const scopedExact =
+        localityCandidateWards.size > 0
+          ? exactMatches.filter((m) => localityCandidateWards.has(m.wardNo))
+          : exactMatches;
+      const pool = scopedExact.length > 0 ? scopedExact : exactMatches;
+      const uniqueWards = Array.from(new Set(pool.map((m) => m.wardNo)));
+
+      if (uniqueWards.length === 1) {
         return {
-          wardNo: match.wardNo,
-          matchedReason: `Street match: ${match.streetName}`,
+          wardNo: uniqueWards[0],
+          wardVerified: true,
+          confidence: boundaryAllowedSet ? "boundary-edge" : "street-exact",
+          matchedReason: `Street match: ${pool[0].streetName}`,
+          ...(boundaryAllowedSet
+            ? { boundaryCandidates: [...boundaryAllowedSet] }
+            : {}),
         };
       }
     }
   }
 
-  // 2. Area Keyword mappings
-  for (const item of AVADI_AREA_WARD_MAPPINGS) {
-    if (item.regex.test(combined)) {
+  // 4. Granular locality matching in specificity order (neighbourhood -> residential -> suburb -> road -> displayName)
+  const orderedFields: Array<{ label: string; value?: string }> = [
+    { label: "neighbourhood", value: options?.neighbourhood },
+    { label: "residential", value: options?.residential },
+    { label: "quarter", value: options?.quarter },
+    { label: "suburb", value: suburb },
+    { label: "amenity", value: options?.amenity },
+    { label: "road", value: road },
+    { label: "cityDistrict", value: options?.cityDistrict },
+    { label: "displayName", value: displayName },
+  ];
+
+  for (const field of orderedFields) {
+    const hits = findLocalityMatches(field.value, boundaryAllowedSet);
+    if (hits.length > 0) {
+      const chosen = hits[0];
       return {
-        wardNo: item.ward,
-        matchedReason: `Area detected: ${item.name}`,
+        wardNo: chosen.ward,
+        wardVerified: true,
+        confidence: boundaryAllowedSet ? "boundary-edge" : "locality",
+        matchedReason: `Area detected (${field.label}): ${chosen.name}`,
+        ...(boundaryAllowedSet
+          ? { boundaryCandidates: [...boundaryAllowedSet] }
+          : {}),
       };
     }
   }
 
-  // 3. Fallback based on Avadi central zone (Ward 14: Central Avadi / Anna Nagar)
+  // 5. No confident match (incomplete reverse-geocoding, unmapped coordinate, or unresolved boundary edge)
   return {
-    wardNo: 14,
-    matchedReason: "Default Avadi Central (Ward 14)",
+    wardNo: null,
+    wardVerified: false,
+    confidence: "unverified",
+    matchedReason: boundaryAllowedSet
+      ? `Coordinates fall on a shared boundary (${[...boundaryAllowedSet].map((w) => `Ward ${w}`).join(" / ")})`
+      : "Unverified ward — no boundary polygon or matching locality record",
+    ...(boundaryAllowedSet
+      ? { boundaryCandidates: [...boundaryAllowedSet] }
+      : {}),
   };
 }
 
@@ -284,6 +628,7 @@ export async function reverseGeocodeAvadi(
   lat: number,
   lng: number,
   signal?: AbortSignal,
+  boundaryPolygons?: WardBoundaryPolygon[],
 ): Promise<DetectedLocation> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
   const response = await fetch(url, {
@@ -308,28 +653,43 @@ export async function reverseGeocodeAvadi(
     addr.residential ||
     addr.path ||
     "";
+  const neighbourhood = addr.neighbourhood || "";
+  const residential = addr.residential || "";
+  const quarter = addr.quarter || "";
+  const cityDistrict = addr.city_district || "";
+  const amenity = addr.amenity || "";
   const suburb =
     addr.suburb ||
-    addr.neighbourhood ||
+    neighbourhood ||
     addr.subdivision ||
-    addr.city_district ||
-    addr.quarter ||
+    cityDistrict ||
+    quarter ||
     "";
   const city =
     addr.city || addr.town || addr.village || addr.municipality || "Avadi";
   const postcode = addr.postcode || "600054";
   const displayName = data.display_name || "";
 
-  // Compute clean Street / Landmark
+  // Compute clean Street / Landmark preferring road + local neighbourhood/suburb
+  const areaLabel =
+    (neighbourhood && !NON_AVADI_LOCALITIES.some((p) => neighbourhood.toLowerCase().includes(p))
+      ? neighbourhood
+      : "") ||
+    (suburb && !NON_AVADI_LOCALITIES.some((p) => suburb.toLowerCase().includes(p))
+      ? suburb
+      : "");
+
   let streetName = "";
-  if (road && suburb) {
-    streetName = road.toLowerCase().includes(suburb.toLowerCase())
+  if (road && areaLabel) {
+    streetName = road.toLowerCase().includes(areaLabel.toLowerCase())
       ? road
-      : `${road}, ${suburb}`;
+      : `${road}, ${areaLabel}`;
   } else if (road) {
     streetName = road;
-  } else if (suburb) {
-    streetName = suburb;
+  } else if (areaLabel) {
+    streetName = areaLabel;
+  } else if (amenity) {
+    streetName = amenity.replace(/,+$/g, "").trim();
   } else if (displayName) {
     const parts = displayName.split(",");
     streetName = parts.slice(0, 2).join(",").trim();
@@ -338,7 +698,7 @@ export async function reverseGeocodeAvadi(
   // Compute clean formatted address
   const addressParts = [
     streetName,
-    suburb && !streetName.includes(suburb) ? suburb : null,
+    suburb && !streetName.toLowerCase().includes(suburb.toLowerCase()) ? suburb : null,
     city,
     postcode,
   ].filter(Boolean);
@@ -346,21 +706,31 @@ export async function reverseGeocodeAvadi(
   const address = addressParts.join(", ");
 
   // Detect matching Avadi Ward
-  const { wardNo, matchedReason } = detectAvadiWard(
-    road,
-    suburb,
-    displayName,
-    lat,
-    lng,
-  );
+  const {
+    wardNo,
+    wardVerified,
+    confidence,
+    matchedReason,
+    boundaryCandidates,
+  } = detectAvadiWard(road, suburb, displayName, lat, lng, {
+    neighbourhood,
+    residential,
+    quarter,
+    cityDistrict,
+    amenity,
+    boundaryPolygons,
+  });
 
   return {
     streetName,
     address,
     wardNo,
+    wardVerified,
+    confidence,
     lat,
     lng,
     matchedReason,
+    boundaryCandidates,
   };
 }
 

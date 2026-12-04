@@ -42,16 +42,18 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence } from "framer-motion";
-import imageCompression from "browser-image-compression";
 import { useWard } from "@/context/wardContext";
 import { ALL_AVADI_STREETS } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
 import { WardSelector, StreetItem } from "@/components/ward-selector";
 import { Modal } from "@/components/shared-components";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
 
 // Dynamically import MapLocationPicker to prevent SSR issues with Leaflet
 const MapLocationPicker = dynamic(
@@ -413,7 +415,10 @@ export function RentalsPostClient() {
   );
 
   // Step 3: Location State
-  const [ward, setWard] = useState<number>(activeWard?.id || 14);
+  const [ward, setWard] = useState<number | null>(activeWard?.id || null);
+  const [wardVerified, setWardVerified] = useState<boolean>(
+    Boolean(activeWard?.id && activeWard.id >= 1 && activeWard.id <= 48),
+  );
   const [streetName, setStreetName] = useState<string>("");
   const [isStreetWardModalOpen, setIsStreetWardModalOpen] =
     useState<boolean>(false);
@@ -429,6 +434,7 @@ export function RentalsPostClient() {
   const [isGeocoding, setIsGeocoding] = useState<boolean>(false);
   const coordAbortRef = useRef<AbortController | null>(null);
   const coordRequestIdRef = useRef(0);
+  const hasManualStreetEditRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -528,8 +534,15 @@ export function RentalsPostClient() {
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
-      setStreetName(resolved.locationName);
+      hasManualStreetEditRef.current = false;
+      setStreetName(resolved.displayLocation);
       setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      if (!resolved.wardVerified) {
+        setFormError(
+          "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        );
+      }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -541,13 +554,68 @@ export function RentalsPostClient() {
     }
   };
 
-  const lookupAndPinStreet = async (name: string, wardNumber?: number) => {
-    if (!name || name.trim().length < 2) return;
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
+
+  // Reverse-geocode street/area name & ward whenever marker is dragged, clicked, or set via GPS
+  const handleMapReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    hasManualStreetEditRef.current = false;
+    setIsGeocoding(true);
+    setStreetResults([]);
+    setFormError(null);
+
+    try {
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
+      );
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      hasManualStreetEditRef.current = false;
+      setStreetName(resolved.displayLocation);
+      setWard(resolved.wardNo);
+      setWardVerified(resolved.wardVerified);
+      if (!resolved.wardVerified) {
+        setFormError(
+          "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        );
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsGeocoding(false);
+      }
+    }
+  };
+
+  const lookupAndPinStreet = async (name: string, wardNumber?: number | null) => {
+    const cleanName = stripWardSuffix(name);
+    if (!cleanName || cleanName.length < 2) return;
+
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
     setIsGeocoding(true);
     setMapError(null);
 
     try {
-      const parts = name.split(",").map((p) => p.trim());
+      const parts = cleanName.split(",").map((p) => p.trim());
       const queryTarget = parts.length > 1 ? parts[parts.length - 1] : parts[0];
       const searchUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(
         queryTarget + ", Avadi, Tamil Nadu",
@@ -555,10 +623,21 @@ export function RentalsPostClient() {
 
       const res = await fetch(searchUrl, {
         headers: { "Accept-Language": "en" },
+        signal: controller.signal,
       });
+
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
 
       if (res.ok) {
         const results = await res.json();
+        if (
+          requestId !== coordRequestIdRef.current ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         if (Array.isArray(results) && results.length > 0) {
           const lat = parseFloat(results[0].lat);
           const lng = parseFloat(results[0].lon);
@@ -568,26 +647,45 @@ export function RentalsPostClient() {
             setLongitude(lng);
             setLatInput(lat.toFixed(6));
             setLngInput(lng.toFixed(6));
-            setIsGeocoding(false);
             return;
           }
         }
       }
-    } catch {
-      // Fall back
-    }
 
-    // Ward Centroid fallback
-    const targetWard = wardNumber || ward;
-    const fallback = WARD_CENTROIDS[targetWard] || {
-      lat: 13.1169,
-      lng: 80.0972,
-    };
-    setLatitude(fallback.lat);
-    setLongitude(fallback.lng);
-    setLatInput(fallback.lat.toFixed(6));
-    setLngInput(fallback.lng.toFixed(6));
-    setIsGeocoding(false);
+      // Ward Centroid fallback
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      const targetWard = wardNumber || ward || 14;
+      const fallback = WARD_CENTROIDS[targetWard] || {
+        lat: 13.1169,
+        lng: 80.0972,
+      };
+      setLatitude(fallback.lat);
+      setLongitude(fallback.lng);
+      setLatInput(fallback.lat.toFixed(6));
+      setLngInput(fallback.lng.toFixed(6));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      if (requestId !== coordRequestIdRef.current) {
+        return;
+      }
+      const targetWard = wardNumber || ward || 14;
+      const fallback = WARD_CENTROIDS[targetWard] || {
+        lat: 13.1169,
+        lng: 80.0972,
+      };
+      setLatitude(fallback.lat);
+      setLongitude(fallback.lng);
+      setLatInput(fallback.lat.toFixed(6));
+      setLngInput(fallback.lng.toFixed(6));
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsGeocoding(false);
+      }
+    }
   };
 
   // Step 4: Pricing State
@@ -966,6 +1064,9 @@ export function RentalsPostClient() {
     setIsCompressing(true);
 
     try {
+      const { default: imageCompression } = await import(
+        "browser-image-compression"
+      );
       const newUrls: string[] = [];
       for (const file of filesToProcess) {
         if (!file.type.startsWith("image/")) continue;
@@ -1046,8 +1147,15 @@ export function RentalsPostClient() {
       return true;
     }
     if (step === 3) {
-      if (!streetName.trim()) {
+      if (!stripWardSuffix(streetName)) {
         setFormError("Please provide street name or locality area in Avadi.");
+        scrollToTop();
+        return false;
+      }
+      if (!wardVerified || !ward || ward < 1 || ward > 48) {
+        setFormError(
+          "Ward Unverified — please select a verified Avadi street or adjust the map pin.",
+        );
         scrollToTop();
         return false;
       }
@@ -1220,9 +1328,9 @@ export function RentalsPostClient() {
       parking: isPlot ? undefined : parking,
       preferredTenants: isSale ? undefined : preferredTenants,
       availability,
-      ward: Number(ward) || 14,
-      streetName: streetName.trim(),
-      location: `${streetName.trim()}, Ward ${ward}, Avadi`,
+      ward: Number(ward),
+      streetName: stripWardSuffix(streetName),
+      location: `${stripWardSuffix(streetName)}, Ward ${ward}, Avadi`,
       lat: latitude,
       lng: longitude,
       pricing: {
@@ -2351,57 +2459,74 @@ export function RentalsPostClient() {
                 <input
                   type="text"
                   value={streetName}
+                  onPaste={markStreetPasted}
                   onChange={(e) => {
                     const val = e.target.value;
+                    hasManualStreetEditRef.current = true;
                     setStreetName(val);
                     setFormError(null);
                     setMapError(null);
                     coordAbortRef.current?.abort();
                     setIsGeocoding(false);
-                    if (parseCoordinateInput(val).kind !== "none") {
+                    if (handleCoordAutoInputChange(val)) {
                       setStreetResults([]);
                       return;
                     }
-                    if (val.trim().length <= 2) {
+                    const filterVal = stripWardSuffix(val);
+                    if (filterVal.length <= 2) {
                       setStreetResults([]);
                       return;
                     }
                     const filtered = ALL_AVADI_STREETS.filter((item) =>
                       item.streetName
                         .toLowerCase()
-                        .includes(val.toLowerCase().trim()),
+                        .includes(filterVal.toLowerCase()),
                     ).slice(0, 10);
                     setStreetResults(filtered);
                   }}
                   onBlur={() => {
                     const parsed = parseCoordinateInput(streetName);
                     if (parsed.kind === "valid") {
-                      void handleCoordinateSearch(streetName);
+                      handleCoordAutoInputBlur(streetName);
                       return;
                     }
+                    cancelPendingCoordSearch();
                     if (parsed.kind === "invalid") {
                       return;
                     }
-                    if (streetName.trim().length >= 3) {
-                      lookupAndPinStreet(streetName, ward);
+                    if (
+                      hasManualStreetEditRef.current &&
+                      stripWardSuffix(streetName).length >= 3
+                    ) {
+                      hasManualStreetEditRef.current = false;
+                      void lookupAndPinStreet(streetName, ward);
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       e.stopPropagation();
+                      cancelPendingCoordSearch();
                       if (parseCoordinateInput(streetName).kind !== "none") {
                         void handleCoordinateSearch(streetName);
                         return;
                       }
+                      hasManualStreetEditRef.current = false;
                       if (streetResults.length > 0) {
                         const first = streetResults[0];
-                        setStreetName(first.streetName);
+                        setStreetName(
+                          formatLocationWithWard(
+                            first.streetName,
+                            first.wardNo,
+                            true,
+                          ),
+                        );
                         setWard(first.wardNo);
+                        setWardVerified(true);
                         setStreetResults([]);
-                        lookupAndPinStreet(first.streetName, first.wardNo);
+                        void lookupAndPinStreet(first.streetName, first.wardNo);
                       } else {
-                        lookupAndPinStreet(streetName, ward);
+                        void lookupAndPinStreet(streetName, ward);
                       }
                     }
                   }}
@@ -2411,6 +2536,7 @@ export function RentalsPostClient() {
                 <button
                   type="button"
                   onClick={() => {
+                    cancelPendingCoordSearch();
                     if (parseCoordinateInput(streetName).kind !== "none") {
                       void handleCoordinateSearch(streetName);
                     } else if (streetName.trim().length >= 3) {
@@ -2436,12 +2562,21 @@ export function RentalsPostClient() {
                     {streetResults.map((street, idx) => (
                       <li
                         key={`${street.streetName}-${street.wardNo}-${idx}`}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
-                          setStreetName(street.streetName);
+                          hasManualStreetEditRef.current = false;
+                          setStreetName(
+                            formatLocationWithWard(
+                              street.streetName,
+                              street.wardNo,
+                              true,
+                            ),
+                          );
                           setWard(street.wardNo);
+                          setWardVerified(true);
                           setStreetResults([]);
                           setFormError(null);
-                          lookupAndPinStreet(street.streetName, street.wardNo);
+                          void lookupAndPinStreet(street.streetName, street.wardNo);
                         }}
                         className="px-4 py-3 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-orange-500/10 hover:text-primary cursor-pointer flex items-center justify-between"
                       >
@@ -2523,13 +2658,16 @@ export function RentalsPostClient() {
                   defaultLat={latitude}
                   defaultLng={longitude}
                   onLocationSelect={(lat, lng) => {
+                    hasManualStreetEditRef.current = false;
                     setLatitude(lat);
                     setLongitude(lng);
                     setLatInput(lat.toFixed(6));
                     setLngInput(lng.toFixed(6));
                     setMapError(null);
+                    setFormError(null);
+                    setStreetResults([]);
                   }}
-                  onReverseGeocode={() => {}}
+                  onReverseGeocode={handleMapReverseGeocode}
                   onError={(msg) => setMapError(msg)}
                 />
               </div>
@@ -2551,7 +2689,9 @@ export function RentalsPostClient() {
                     📍{" "}
                     {streetName?.trim()
                       ? streetName.trim()
-                      : `Ward ${ward}, Avadi`}
+                      : wardVerified && ward
+                        ? `Ward ${ward}, Avadi`
+                        : "Ward Unverified"}
                   </span>
                 </div>
 

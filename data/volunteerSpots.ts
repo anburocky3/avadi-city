@@ -1,6 +1,5 @@
-import { seedDonationRequests, seedVolunteers } from "@/data/seed";
-import { DonationRequest } from "@/types/donation";
-import { Volunteer } from "@/types/volunteer";
+import type { DonationRequest } from "@/types/donation";
+import type { Volunteer } from "@/types/volunteer";
 
-export const initialDonationsData: DonationRequest[] = seedDonationRequests;
-export const initialVolunteersData: Volunteer[] = seedVolunteers;
+export const initialDonationsData: DonationRequest[] = [];
+export const initialVolunteersData: Volunteer[] = [];

@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { useWard } from "@/context/wardContext";
 import Link from "next/link";
+import type { Route } from "next";
 
 export default function ActiveComplaintsLayout({
   children,
@@ -44,7 +45,7 @@ export default function ActiveComplaintsLayout({
             My Complaints
           </Link>
           <Link
-            href={nearbyUrl}
+            href={nearbyUrl as Route}
             className={`flex-1 px-4 py-3 text-center text-xs sm:text-sm font-extrabold rounded-xl transition-all cursor-pointer ${isNearby ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"}`}
           >
             Nearby W{activeWard.id}

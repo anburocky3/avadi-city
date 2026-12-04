@@ -1,17 +1,32 @@
 "use client";
 
-import MapLocationPicker from "@/components/ui/MapLocationPicker";
+import dynamic from "next/dynamic";
 import {
   ALL_AVADI_STREETS,
   StreetItem,
-  sanitiseReverseGeocodedAddress,
+  getAvadiStreetCoordinates,
 } from "@/lib/wards";
 import {
+  formatLocationWithWard,
   isWithinAvadiBounds,
   parseCoordinateInput,
   resolveCoordinateLocation,
+  stripWardSuffix,
 } from "@/lib/coordinates";
 import { useQueryClient } from "@tanstack/react-query";
+import { useCoordinateAutoSearch } from "@/hooks/useCoordinateAutoSearch";
+
+const MapLocationPicker = dynamic(
+  () => import("@/components/ui/MapLocationPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-56 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400">
+        Loading map...
+      </div>
+    ),
+  },
+);
 import {
   PackageSearch,
   MapPin,
@@ -93,6 +108,9 @@ export default function LastReportForm({
   const [mapError, setMapError] = useState<string | null>(null);
   const [showStreetDropdown, setShowStreetDropdown] = useState(false);
   const [isResolvingCoords, setIsResolvingCoords] = useState(false);
+  const [wardVerified, setWardVerified] = useState<boolean>(
+    Boolean(activeWardId && activeWardId >= 1 && activeWardId <= 48),
+  );
   const coordAbortRef = useRef<AbortController | null>(null);
   const coordRequestIdRef = useRef(0);
   const streetInputRef = React.useRef<HTMLDivElement>(null);
@@ -120,7 +138,7 @@ export default function LastReportForm({
   // Filter Avadi verified streets
   const streetSuggestions = useMemo(() => {
     if (parseCoordinateInput(form.location).kind !== "none") return [];
-    const q = form.location.trim().toLowerCase();
+    const q = stripWardSuffix(form.location).trim().toLowerCase();
     if (!q || q.length < 2) return [];
     return ALL_AVADI_STREETS.filter((s) =>
       s.streetName.toLowerCase().includes(q),
@@ -128,35 +146,59 @@ export default function LastReportForm({
   }, [form.location]);
 
   const handleSelectStreet = (street: StreetItem) => {
+    coordAbortRef.current?.abort();
+    ++coordRequestIdRef.current;
+    setIsResolvingCoords(false);
+    setWardVerified(true);
     setForm((prev) => ({
       ...prev,
-      location: street.streetName,
+      location: formatLocationWithWard(street.streetName, street.wardNo, true),
       ward: String(street.wardNo),
     }));
     setShowStreetDropdown(false);
+    setMapError(null);
     setErrors((prev) => ({ ...prev, location: "", ward: "" }));
-    const coords = {
-      lat: 13.1168,
-      lng: 80.0972,
-    };
-    setSelectedCoords(coords);
+    setSelectedCoords(getAvadiStreetCoordinates(street));
   };
 
   const handleReverseGeocode = async (lat: number, lng: number) => {
+    coordAbortRef.current?.abort();
+    const controller = new AbortController();
+    coordAbortRef.current = controller;
+    const requestId = ++coordRequestIdRef.current;
+
+    setIsResolvingCoords(true);
+    setShowStreetDropdown(false);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1`,
-        { headers: { "Accept-Language": "en" } },
+      const resolved = await resolveCoordinateLocation(
+        lat,
+        lng,
+        controller.signal,
       );
-      const data = await res.json();
-      const addr = data.address || {};
-      // Use sanitiser to strip non-Avadi place names (e.g. Poonamallee, Ambattur)
-      const wardNo = form.ward ? Number(form.ward) : undefined;
-      const locationStr = sanitiseReverseGeocodedAddress(addr, wardNo);
-      setForm((prev) => ({ ...prev, location: locationStr }));
-      setErrors((prev) => ({ ...prev, location: "" }));
-    } catch {
-      // Ignore reverse geocode network fallback
+      if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
+      setWardVerified(resolved.wardVerified);
+      setForm((prev) => ({
+        ...prev,
+        location: resolved.displayLocation,
+        ward: resolved.wardNo ? String(resolved.wardNo) : "",
+      }));
+      setErrors((prev) => ({
+        ...prev,
+        location: resolved.wardVerified
+          ? ""
+          : "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        ward: "",
+      }));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (requestId === coordRequestIdRef.current) {
+        setIsResolvingCoords(false);
+      }
     }
   };
 
@@ -169,14 +211,15 @@ export default function LastReportForm({
     if (name === "location") {
       coordAbortRef.current?.abort();
       setIsResolvingCoords(false);
+      handleCoordAutoInputChange(value);
     }
     setForm((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
   };
 
   // Resolve pasted or typed lat/lng coordinates inside the Street / Area input
-  const handleCoordinateSearch = async () => {
-    const parsed = parseCoordinateInput(form.location);
+  const handleCoordinateSearch = async (rawInput: string = form.location) => {
+    const parsed = parseCoordinateInput(rawInput);
     if (parsed.kind === "none") return;
 
     if (parsed.kind === "invalid") {
@@ -212,12 +255,19 @@ export default function LastReportForm({
       if (requestId !== coordRequestIdRef.current || controller.signal.aborted) {
         return;
       }
+      setWardVerified(resolved.wardVerified);
       setForm((prev) => ({
         ...prev,
-        location: resolved.locationName,
-        ward: String(resolved.wardNo),
+        location: resolved.displayLocation,
+        ward: resolved.wardNo ? String(resolved.wardNo) : "",
       }));
-      setErrors((prev) => ({ ...prev, location: "", ward: "" }));
+      setErrors((prev) => ({
+        ...prev,
+        location: resolved.wardVerified
+          ? ""
+          : "Ward Unverified — coordinates could not be matched to a known Avadi ward. Please select a verified street or adjust the map pin.",
+        ward: "",
+      }));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -228,6 +278,13 @@ export default function LastReportForm({
       }
     }
   };
+
+  const {
+    cancelPending: cancelPendingCoordSearch,
+    markPasted: markStreetPasted,
+    handleInputChange: handleCoordAutoInputChange,
+    handleInputBlur: handleCoordAutoInputBlur,
+  } = useCoordinateAutoSearch((rawInput) => handleCoordinateSearch(rawInput));
 
   const handleImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -247,8 +304,11 @@ export default function LastReportForm({
     if (form.description.trim().length < 10)
       newErrors.description = "Description must be at least 10 characters";
 
-    if (form.location.trim().length < 3)
+    if (stripWardSuffix(form.location).length < 3)
       newErrors.location = "Location is required";
+    else if (!wardVerified || !form.ward)
+      newErrors.location =
+        "Ward Unverified — please select a verified Avadi street or adjust the map pin.";
     if (!form.lostFoundDate) newErrors.lostFoundDate = "Date is required";
     if (form.contactPhone.trim().length < 10)
       newErrors.contactPhone = "Enter a valid phone number (min 10 digits)";
@@ -273,7 +333,10 @@ export default function LastReportForm({
       formData.append("title", form.title.trim());
       formData.append("description", form.description.trim());
       formData.append("ward", form.ward);
-      formData.append("location", form.location.trim());
+      formData.append(
+        "location",
+        stripWardSuffix(form.location) || form.location.trim(),
+      );
       formData.append("lostFoundDate", form.lostFoundDate);
       if (form.lostFoundTime)
         formData.append("lostFoundTime", form.lostFoundTime);
@@ -383,6 +446,8 @@ export default function LastReportForm({
               type="text"
               name="location"
               value={form.location}
+              onPaste={markStreetPasted}
+              onBlur={() => handleCoordAutoInputBlur(form.location)}
               onFocus={() => setShowStreetDropdown(true)}
               onChange={(e) => {
                 handleChange(e);
@@ -392,7 +457,8 @@ export default function LastReportForm({
                 if (e.key === "Enter") {
                   e.preventDefault();
                   e.stopPropagation();
-                  void handleCoordinateSearch();
+                  cancelPendingCoordSearch();
+                  void handleCoordinateSearch(e.currentTarget.value);
                 }
               }}
               placeholder="Type street name or paste coordinates (e.g. 13.1147, 80.1010)…"
@@ -402,7 +468,10 @@ export default function LastReportForm({
             />
             <button
               type="button"
-              onClick={() => void handleCoordinateSearch()}
+              onClick={() => {
+                cancelPendingCoordSearch();
+                void handleCoordinateSearch();
+              }}
               aria-label="Search street or coordinates"
               className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-orange-500 transition cursor-pointer"
             >
@@ -448,8 +517,11 @@ export default function LastReportForm({
           </div>
 
           <MapLocationPicker
-            onLocationSelect={() => {
+            onLocationSelect={(lat, lng) => {
+              setSelectedCoords({ lat, lng });
               setMapError(null);
+              setShowStreetDropdown(false);
+              setErrors((prev) => (prev.location ? { ...prev, location: "" } : prev));
             }}
             onError={(err) => setMapError(err)}
             defaultLat={selectedCoords?.lat}
@@ -457,6 +529,23 @@ export default function LastReportForm({
             onReverseGeocode={handleReverseGeocode}
           />
 
+          {selectedCoords && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+              Selected Coordinates:{" "}
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                {selectedCoords.lat.toFixed(5)}, {selectedCoords.lng.toFixed(5)}
+              </span>
+              {wardVerified && form.ward ? (
+                <span className="ml-2 font-bold text-orange-600 dark:text-orange-400">
+                  (Ward {form.ward})
+                </span>
+              ) : (
+                <span className="ml-2 font-bold text-amber-600 dark:text-amber-400">
+                  (Ward Unverified)
+                </span>
+              )}
+            </p>
+          )}
           {mapError && (
             <p className="text-[11px] text-red-500 font-semibold mt-1 flex items-center gap-1">
               ⚠️ {mapError}

@@ -1,4 +1,4 @@
-import React, { Suspense } from "react";
+import React, { cache, Suspense } from "react";
 import Link from "next/link";
 import { Metadata } from "next";
 import { ArrowLeft, MapPin } from "lucide-react";
@@ -13,21 +13,18 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
+const getApprovedPlaceById = cache(async (id: string) => {
+  return prisma.explorePlace.findFirst({
+    where: { id, status: "APPROVED" },
+  });
+});
+
 export async function generateMetadata({
   params,
 }: PageProps): Promise<Metadata> {
   const { id } = await params;
   try {
-    const place = await prisma.explorePlace.findFirst({
-      where: { id, status: "APPROVED" },
-      select: {
-        name: true,
-        description: true,
-        imageUrl: true,
-        category: true,
-        ward: true,
-      },
-    });
+    const place = await getApprovedPlaceById(id);
 
     if (!place) {
       return {
@@ -81,12 +78,7 @@ export default async function PlaceCardDetailsPage({ params }: PageProps) {
 
   try {
     const [foundPlace, reviewAgg] = await Promise.all([
-      prisma.explorePlace.findFirst({
-        where: {
-          id,
-          status: "APPROVED",
-        },
-      }),
+      getApprovedPlaceById(id),
       prisma.placeReview.aggregate({
         where: { placeId: id },
         _avg: { rating: true },

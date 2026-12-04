@@ -6,6 +6,10 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
+import {
+  parseSafeBase64RasterImage,
+  validateImageFile,
+} from "@/lib/api-utils";
 
 // 1. Strict Zod Schema (internal to Server Action)
 const supportTicketSchema = z.object({
@@ -58,58 +62,52 @@ async function uploadScreenshotToR2(
   if (!fileOrBase64) return null;
 
   try {
-    // If it's already a full public URL, return as-is
-    if (typeof fileOrBase64 === "string" && fileOrBase64.startsWith("http")) {
+    // Only allow trusted HTTPS public storage URLs directly
+    if (typeof fileOrBase64 === "string" && fileOrBase64.startsWith("https://")) {
       return fileOrBase64;
     }
 
-    // Handle base64 string
-    if (typeof fileOrBase64 === "string" && fileOrBase64.startsWith("data:image/")) {
-      const matches = fileOrBase64.match(/^data:([A-Za-z-+/]+);base64,(.+)$/);
-      if (matches && matches.length === 3) {
-        const contentType = matches[1];
-        const buffer = Buffer.from(matches[2], "base64");
-        const key = `support/ticket-${userId || "guest"}-${Date.now()}.webp`;
+    // Handle validated raster base64 string (blocks SVG XSS)
+    if (typeof fileOrBase64 === "string" && fileOrBase64.startsWith("data:")) {
+      const parsedImg = parseSafeBase64RasterImage(fileOrBase64);
+      if (!parsedImg) return null;
+      const key = `support/ticket-${userId || "guest"}-${Date.now()}.${parsedImg.ext}`;
 
-        const uploadPromise = r2Client.send(
-          new PutObjectCommand({
-            Bucket: BUCKET_NAME,
-            Key: key,
-            Body: buffer,
-            ContentType: contentType,
-          })
-        );
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("R2 upload timed out")), 4000)
-        );
-        await Promise.race([uploadPromise, timeoutPromise]);
-        return `${PUBLIC_R2_DOMAIN}/${key}`;
-      }
+      const uploadPromise = r2Client.send(
+        new PutObjectCommand({
+          Bucket: BUCKET_NAME,
+          Key: key,
+          Body: parsedImg.buffer,
+          ContentType: parsedImg.mimeType,
+        }),
+      );
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("R2 upload timed out")), 4000),
+      );
+      await Promise.race([uploadPromise, timeoutPromise]);
+      return `${PUBLIC_R2_DOMAIN}/${key}`;
     }
 
-    // Handle web standard File object
-    if (typeof fileOrBase64 === "object" && "arrayBuffer" in fileOrBase64) {
-      const file = fileOrBase64 as File;
-      if (file.size > 0) {
-        const arrayBuffer = await file.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-        const ext = file.name.split(".").pop() || "png";
-        const key = `support/ticket-${userId || "guest"}-${Date.now()}.${ext}`;
+    // Handle web standard File object (blocks non-image / SVG XSS / >5MB)
+    const validation = validateImageFile(fileOrBase64);
+    if (validation.ok) {
+      const arrayBuffer = await validation.file.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      const key = `support/ticket-${userId || "guest"}-${Date.now()}.${validation.ext}`;
 
-        const uploadPromise = r2Client.send(
-          new PutObjectCommand({
-            Bucket: BUCKET_NAME,
-            Key: key,
-            Body: buffer,
-            ContentType: file.type || "image/png",
-          })
-        );
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("R2 upload timed out")), 4000)
-        );
-        await Promise.race([uploadPromise, timeoutPromise]);
-        return `${PUBLIC_R2_DOMAIN}/${key}`;
-      }
+      const uploadPromise = r2Client.send(
+        new PutObjectCommand({
+          Bucket: BUCKET_NAME,
+          Key: key,
+          Body: buffer,
+          ContentType: validation.mimeType,
+        }),
+      );
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("R2 upload timed out")), 4000),
+      );
+      await Promise.race([uploadPromise, timeoutPromise]);
+      return `${PUBLIC_R2_DOMAIN}/${key}`;
     }
   } catch (err) {
     console.warn("Screenshot upload skipped or timed out:", err);
@@ -258,13 +256,13 @@ export async function getUserSupportTickets(
       // Cookies unavailable
     }
 
-    // Build query conditions
+    // Build query conditions safely (only expose cached anonymous tickets with userId: null unless owned)
     const orConditions: Array<Record<string, unknown>> = [];
     if (userId) {
       orConditions.push({ userId });
     }
     if (Array.isArray(cachedTicketIds) && cachedTicketIds.length > 0) {
-      orConditions.push({ id: { in: cachedTicketIds } });
+      orConditions.push({ id: { in: cachedTicketIds }, userId: null });
     }
 
     if (orConditions.length === 0) {
@@ -347,8 +345,8 @@ export async function updateSupportTicketStatus(
       return { success: false, error: "Support ticket not found." };
     }
 
-    // Allow user to update their own ticket, or if ticket has no user id assigned
-    if (userId && ticket.userId && ticket.userId !== userId) {
+    // Strictly enforce authenticated ownership before mutating ticket status
+    if (!userId || ticket.userId !== userId) {
       return { success: false, error: "Unauthorized to update this ticket." };
     }
 
@@ -372,7 +370,7 @@ export async function updateSupportTicketStatus(
     console.error("Update Ticket Status Error:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to update ticket status.",
+      error: "Failed to update ticket status.",
     };
   }
 }
@@ -406,7 +404,7 @@ export async function deleteSupportTicket(
       return { success: false, error: "Support ticket not found." };
     }
 
-    if (userId && ticket.userId && ticket.userId !== userId) {
+    if (!userId || ticket.userId !== userId) {
       return { success: false, error: "Unauthorized to delete this ticket." };
     }
 
@@ -422,7 +420,7 @@ export async function deleteSupportTicket(
     console.error("Delete Ticket Error:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to delete ticket.",
+      error: "Failed to delete ticket.",
     };
   }
 }

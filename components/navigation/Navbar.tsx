@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
 import {
   Sun,
   Moon,
@@ -19,11 +19,16 @@ import {
 
 // Context & Theme imports
 import { useWard } from "@/context/wardContext";
+import { useNotification } from "@/features/notifications/context/NotificationContext";
 import { useTheme } from "@teispace/next-themes/client";
 
 // Component imports
 import { Modal } from "@/components/shared-components";
-import { WardSelector } from "../ward-selector";
+
+const WardSelector = dynamic(
+  () => import("../ward-selector").then((mod) => mod.WardSelector),
+  { ssr: false },
+);
 
 export interface NavbarProps {
   onMenuClick: () => void;
@@ -81,41 +86,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
       !readAlerts.includes(alert.id) && !dismissedAlerts.includes(alert.id),
   ).length;
 
-  // Pending Lost & Found claim requests received by this user (owner)
-  const { data: pendingClaimsCount = 0 } = useQuery<number>({
-    queryKey: ["lost-found-claims-badge"],
-    queryFn: async () => {
-      const res = await fetch(
-        "/api/lost-found/claims?role=owner&status=PENDING",
-        {
-          credentials: "include",
-        },
-      );
-      if (!res.ok) return 0;
-      const data = await res.json();
-      return Array.isArray(data) ? data.length : 0;
-    },
-    enabled: Boolean(isAuthenticated && authUser),
-    refetchInterval: 15000,
-  });
-
-  // Outgoing claims that just got ACCEPTED (requester/finder's badge)
-  const { data: acceptedClaimsCount = 0 } = useQuery<number>({
-    queryKey: ["lost-found-claims-requester-badge"],
-    queryFn: async () => {
-      const res = await fetch(
-        "/api/lost-found/claims?role=requester&status=ACCEPTED",
-        {
-          credentials: "include",
-        },
-      );
-      if (!res.ok) return 0;
-      const data = await res.json();
-      return Array.isArray(data) ? data.length : 0;
-    },
-    enabled: Boolean(isAuthenticated && authUser),
-    refetchInterval: 15000,
-  });
+  // Reuse centralized notification state instead of duplicate claim polling
+  const { pendingIncoming, acceptedOutgoing } = useNotification();
+  const pendingClaimsCount = pendingIncoming.length;
+  const acceptedClaimsCount = acceptedOutgoing.length;
 
   const totalNotificationCount =
     unreadAlertsCount + pendingClaimsCount + acceptedClaimsCount;
@@ -321,7 +295,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
         onClose={() => setIsWardModalOpen(false)}
         title="Change Active Ward"
       >
-        <WardSelector onClose={() => setIsWardModalOpen(false)} />
+        {isWardModalOpen && (
+          <WardSelector onClose={() => setIsWardModalOpen(false)} />
+        )}
       </Modal>
     </>
   );

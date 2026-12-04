@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
 import { PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { BloodGroup, Gender } from "@/prisma/generated/prisma/enums";
+import { validateImageFile, parseWardParam } from "@/lib/api-utils";
 
 export async function PUT(request: Request) {
   try {
@@ -29,7 +30,7 @@ export async function PUT(request: Request) {
     const file = formData.get("avatar") as File | null;
 
     const wardNumberRaw = formData.get("wardNumber");
-    const wardNumber = wardNumberRaw ? Number(wardNumberRaw) : undefined;
+    const wardNumber = parseWardParam(wardNumberRaw) ?? undefined;
     const streetName = formData.get("streetName")?.toString();
 
     // Fetch ONLY the avatar field to check for cleanup (prevents over-fetching)
@@ -40,7 +41,15 @@ export async function PUT(request: Request) {
 
     let newAvatarUrl = existingUser?.avatar;
 
-    if (file && file.size > 0) {
+    if (file && file instanceof File && file.size > 0) {
+      const imgValidation = validateImageFile(file);
+      if (!imgValidation.ok) {
+        return NextResponse.json(
+          { message: imgValidation.error },
+          { status: 400 },
+        );
+      }
+
       // 1. Delete old avatar from R2 if it exists
       if (
         existingUser?.avatar &&
@@ -62,23 +71,23 @@ export async function PUT(request: Request) {
         }
       }
 
-      // 2. Upload new compressed WebP image to R2
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const fileKey = `profiles/${payload.userId}-${Date.now()}.webp`;
+      // 2. Upload validated raster avatar to R2
+      const buffer = Buffer.from(await imgValidation.file.arrayBuffer());
+      const fileKey = `profiles/${payload.userId}-${Date.now()}.${imgValidation.ext}`;
 
       await r2Client.send(
         new PutObjectCommand({
           Bucket: BUCKET_NAME,
           Key: fileKey,
           Body: buffer,
-          ContentType: "image/webp",
+          ContentType: imgValidation.mimeType,
         }),
       );
 
       newAvatarUrl = `${PUBLIC_R2_DOMAIN}/${fileKey}`;
     }
 
-    // 3. Update user record in Prisma database
+    // 3. Update user record in Prisma database without returning sensitive password hash
     const updatedUser = await prisma.user.update({
       where: { id: payload.userId },
       data: {
@@ -95,11 +104,21 @@ export async function PUT(request: Request) {
             ? (bloodGroup as BloodGroup)
             : undefined,
         avatar: newAvatarUrl,
-        wardNumber:
-          wardNumber !== undefined && !isNaN(wardNumber)
-            ? wardNumber
-            : undefined,
+        wardNumber,
         streetName: streetName !== undefined ? streetName?.trim() : undefined,
+      },
+      select: {
+        id: true,
+        name: true,
+        dob: true,
+        email: true,
+        phone: true,
+        gender: true,
+        avatar: true,
+        bloodGroup: true,
+        wardNumber: true,
+        streetName: true,
+        isVerified: true,
       },
     });
 
@@ -123,10 +142,10 @@ export async function PUT(request: Request) {
       { success: true, user: updatedUser },
       { status: 200 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Update Profile Error:", error);
     return NextResponse.json(
-      { message: error?.message || "Failed to update profile." },
+      { message: "Failed to update profile." },
       { status: 500 },
     );
   }

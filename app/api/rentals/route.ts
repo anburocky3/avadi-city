@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 
 import { prisma } from "@/lib/prisma";
-import { verifyAuthToken } from "@/lib/auth";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
+import { getAuthenticatedSession, parseJsonBody } from "@/lib/api-utils";
 
 import { getRentalListings } from "@/features/rentals/services/rental.service";
 
@@ -26,18 +27,24 @@ export async function GET() {
 // Requires a valid session cookie — saves as APPROVED so it's immediately visible.
 export async function POST(request: Request) {
   try {
-    // 1. Auth check (optional — graceful fallback if no session)
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-    let userId: string | null = null;
-
-    if (token) {
-      const session = await verifyAuthToken(token);
-      if (session?.userId) userId = session.userId;
+    // 1. Require valid authenticated session
+    const session = await getAuthenticatedSession();
+    if (!session?.userId) {
+      return NextResponse.json(
+        { success: false, message: "Authentication required to post a listing." },
+        { status: 401 }
+      );
     }
+    const userId = session.userId;
 
     // 2. Parse JSON body sent from the post form
-    const body = await request.json();
+    const body = await parseJsonBody<Record<string, any>>(request);
+    if (!body) {
+      return NextResponse.json(
+        { success: false, message: "Invalid JSON payload." },
+        { status: 400 }
+      );
+    }
 
     const {
       title,
@@ -84,8 +91,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Pack all rich fields into the "features" JSON column
+    // 3. Pack all rich fields + ownerUserId into the "features" JSON column
     const richMeta = JSON.stringify({
+      ownerUserId: userId,
       transactionType,
       category,
       propertyTypeTag,
@@ -150,22 +158,32 @@ export async function POST(request: Request) {
 }
 
 // ─── DELETE /api/rentals ───────────────────────────────────────────────────
-// Permanently removes a rental listing from the database by ID.
+// Permanently removes a rental listing owned by the authenticated user (or admin).
 export async function DELETE(request: Request) {
   try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get("avadi_session")?.value;
+    const session = token ? await verifyAuthToken(token) : null;
+    const admin = await isUserAdmin(session);
+
+    if (!session?.userId && !admin) {
+      return NextResponse.json(
+        { success: false, message: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     let id = searchParams.get("id");
 
     if (!id) {
-      try {
-        const body = await request.json();
-        id = body?.id;
-      } catch {
-        // ignore optional json parse error
+      const body = await parseJsonBody<{ id?: unknown }>(request);
+      if (typeof body?.id === "string") {
+        id = body.id;
       }
     }
 
-    if (!id || typeof id !== "string") {
+    if (!id || typeof id !== "string" || !id.trim()) {
       return NextResponse.json(
         { success: false, message: "Listing ID is required for deletion." },
         { status: 400 }
@@ -173,9 +191,38 @@ export async function DELETE(request: Request) {
     }
 
     const cleanId = id.trim();
+    const existing = await prisma.rentalListing.findUnique({
+      where: { id: cleanId },
+      select: { id: true, features: true },
+    });
 
-    // Delete record from Prisma if it exists
-    await prisma.rentalListing.deleteMany({
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, message: "Rental listing not found." },
+        { status: 404 }
+      );
+    }
+
+    let ownerUserId: string | null = null;
+    if (existing.features) {
+      try {
+        const meta = JSON.parse(existing.features);
+        if (meta && typeof meta.ownerUserId === "string") {
+          ownerUserId = meta.ownerUserId;
+        }
+      } catch {
+        // Malformed features JSON
+      }
+    }
+
+    if (!admin && (!ownerUserId || ownerUserId !== session?.userId)) {
+      return NextResponse.json(
+        { success: false, message: "Forbidden: you can only delete your own listing." },
+        { status: 403 }
+      );
+    }
+
+    await prisma.rentalListing.delete({
       where: { id: cleanId },
     });
 

@@ -1,6 +1,33 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
+import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
 import { mapPrismaDonationToDonation } from "@/lib/donation-db";
+
+const ALLOWED_DONATION_STATUSES = new Set([
+  "pending",
+  "approved",
+  "fulfilled",
+  "rejected",
+  "expired",
+]);
+
+async function getAuthorizedDonationActor() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get("avadi_session")?.value;
+  const session = token ? await verifyAuthToken(token) : null;
+  const isAdmin = await isUserAdmin(session);
+  if (!session?.userId && !isAdmin) return null;
+  return { userId: session?.userId || null, isAdmin };
+}
+
+function canMutateDonation(
+  existing: { userId: string | null },
+  actor: { userId: string | null; isAdmin: boolean },
+): boolean {
+  if (actor.isAdmin) return true;
+  return Boolean(existing.userId && actor.userId && existing.userId === actor.userId);
+}
 
 // GET /api/donations/[id]
 export async function GET(
@@ -26,8 +53,9 @@ export async function GET(
     return NextResponse.json(mapPrismaDonationToDonation(donation), {
       status: 200,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("GET /api/donations/[id] error:", error);
+    return NextResponse.json({ error: "Failed to fetch donation request" }, { status: 500 });
   }
 }
 
@@ -37,8 +65,20 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
+    const actor = await getAuthorizedDonationActor();
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await params;
-    const { status } = await request.json();
+    const body = await request.json().catch(() => ({}));
+    const status = typeof body?.status === "string" ? body.status.trim() : "";
+    if (!ALLOWED_DONATION_STATUSES.has(status)) {
+      return NextResponse.json(
+        { error: "Invalid donation status" },
+        { status: 400 },
+      );
+    }
 
     const existing = await prisma.donationRequest.findFirst({
       where: {
@@ -53,6 +93,10 @@ export async function PATCH(
       );
     }
 
+    if (!canMutateDonation(existing, actor)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const updated = await prisma.donationRequest.update({
       where: { id: existing.id },
       data: { status },
@@ -62,8 +106,9 @@ export async function PATCH(
     return NextResponse.json(mapPrismaDonationToDonation(updated), {
       status: 200,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("PATCH /api/donations/[id] error:", error);
+    return NextResponse.json({ error: "Failed to update donation status" }, { status: 500 });
   }
 }
 
@@ -73,6 +118,11 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
+    const actor = await getAuthorizedDonationActor();
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await params;
     const body = await request.json();
 
@@ -87,6 +137,10 @@ export async function PUT(
         { error: "Donation request not found" },
         { status: 404 },
       );
+    }
+
+    if (!canMutateDonation(existing, actor)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const updated = await prisma.donationRequest.update({
@@ -111,8 +165,9 @@ export async function PUT(
     return NextResponse.json(mapPrismaDonationToDonation(updated), {
       status: 200,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("PUT /api/donations/[id] error:", error);
+    return NextResponse.json({ error: "Failed to update donation request" }, { status: 500 });
   }
 }
 
@@ -122,6 +177,11 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
+    const actor = await getAuthorizedDonationActor();
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await params;
     const existing = await prisma.donationRequest.findFirst({
       where: {
@@ -136,12 +196,17 @@ export async function DELETE(
       );
     }
 
+    if (!canMutateDonation(existing, actor)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     await prisma.donationRequest.delete({
       where: { id: existing.id },
     });
 
     return NextResponse.json({ success: true }, { status: 200 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message }, { status: 500 });
+  } catch (error: unknown) {
+    console.error("DELETE /api/donations/[id] error:", error);
+    return NextResponse.json({ error: "Failed to delete donation request" }, { status: 500 });
   }
 }
