@@ -38,6 +38,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import dynamic from "next/dynamic";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 
 import {
   Card,
@@ -393,9 +394,12 @@ function LostFoundCard({
             <Tag size={11} className="shrink-0" />
             {item.category}
           </span>
-          <span className="flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+          <span
+            title={item.location}
+            className="flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 min-w-0 max-w-[160px]"
+          >
             <MapPin size={11} className="shrink-0" />
-            Ward {item.ward}
+            <span className="truncate">{formatCardLocality(item.location)}</span>
           </span>
           <span className="flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400">
             <Calendar size={11} className="shrink-0" />
@@ -409,11 +413,15 @@ function LostFoundCard({
           )}
         </div>
 
-        <div className="flex items-center justify-between pt-0.5">
-          <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium truncate max-w-[60%]">
-            📍 {item.location}
+        <div className="flex items-center justify-between pt-0.5 gap-2">
+          <span
+            title={item.location}
+            className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold truncate flex-1 min-w-0 flex items-center gap-1"
+          >
+            <MapPin size={11} className="shrink-0 text-orange-500" />
+            <span className="truncate">{formatCardStreetStub(item.location)}</span>
           </span>
-          <span className="text-[11px] font-black text-orange-500 flex items-center gap-1">
+          <span className="text-[11px] font-black text-orange-500 flex items-center gap-1 shrink-0">
             View Details
             <ArrowRight size={11} />
           </span>

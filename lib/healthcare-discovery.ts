@@ -172,6 +172,168 @@ export function checkFacilityOpenStatus(
   };
 }
 
+export interface HealthcareCategoryLike {
+  category?: string | null;
+  facilityType?: string | null;
+  is24x7?: boolean;
+  hasEmergencyUnit?: boolean;
+  status?: string | null;
+  isVerified?: boolean;
+}
+
+export interface HealthcareCoordinateLike {
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface HealthcareSearchLike {
+  name?: string | null;
+  category?: string | null;
+  facilityType?: string | null;
+  specialty?: string | null;
+  description?: string | null;
+  address?: string | null;
+  location?: string | null;
+  ward?: number | string | null;
+  services?: readonly string[] | null;
+}
+
+/**
+ * Validates that a latitude/longitude pair represents a usable geographic point.
+ */
+export function hasValidCoordinates(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): lat is number {
+  return (
+    typeof lat === "number" &&
+    Number.isFinite(lat) &&
+    typeof lng === "number" &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
+}
+
+/**
+ * Matches a healthcare facility against a filter chip, handling singular/plural
+ * database values (e.g. "Hospital" vs "Hospitals") and facilityType consistently.
+ */
+export function matchesHealthcareCategory(
+  facility: HealthcareCategoryLike,
+  selectedCategory: string,
+): boolean {
+  if (!selectedCategory || selectedCategory === "All") return true;
+  if (selectedCategory === "24x7 Emergency") {
+    const isApproved =
+      facility.isVerified !== false &&
+      (!facility.status || facility.status === "APPROVED");
+    return isApproved && Boolean(facility.is24x7 || facility.hasEmergencyUnit);
+  }
+
+  const cat = (facility.category || "").trim().toLowerCase();
+  const type = (facility.facilityType || "").trim().toLowerCase();
+  const target = selectedCategory.trim().toLowerCase();
+
+  if (
+    cat === target &&
+    !(target === "hospitals" && type.includes("pet")) &&
+    !(target === "clinics" && type.includes("pet"))
+  ) {
+    return true;
+  }
+
+  switch (target) {
+    case "hospitals":
+      return (
+        (cat === "hospital" || cat === "hospitals" || type === "hospital" || type === "hospitals") &&
+        !cat.includes("pet") &&
+        !type.includes("pet")
+      );
+    case "pharmacies":
+      return cat === "pharmacy" || type === "pharmacy" || type.includes("pharmacy");
+    case "clinics":
+      return (
+        (cat === "clinic" || cat === "clinics" || type === "clinic" || type === "clinics") &&
+        !cat.includes("pet") &&
+        !type.includes("pet")
+      );
+    case "diagnostics":
+    case "diagnostics & labs":
+      return (
+        cat === "diagnostic" ||
+        cat.includes("diagnostic") ||
+        cat.includes("lab") ||
+        type.includes("diagnostic") ||
+        type.includes("lab")
+      );
+    case "pet hospitals":
+      return (
+        cat === "pet hospital" ||
+        cat === "pet hospitals" ||
+        type === "pet hospital" ||
+        type === "pet hospitals"
+      );
+    case "pet clinics":
+      return (
+        cat === "pet clinic" ||
+        cat === "pet clinics" ||
+        type === "pet clinic" ||
+        type === "pet clinics"
+      );
+    default:
+      return cat.includes(target) || type.includes(target);
+  }
+}
+
+/**
+ * Matches a healthcare facility against a free-text search query across
+ * name, category, type, specialty, description, address, location, ward, and services.
+ */
+export function matchesHealthcareSearch(
+  facility: HealthcareSearchLike,
+  searchQuery: string,
+  wardInfo?: { name?: string | null; hints?: string | null } | null,
+): boolean {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return true;
+
+  const wardStr =
+    facility.ward !== undefined && facility.ward !== null
+      ? String(facility.ward).trim().toLowerCase()
+      : "";
+  const wardLabel = wardStr ? `ward ${wardStr}` : "";
+
+  const fields: Array<string | null | undefined> = [
+    facility.name,
+    facility.category,
+    facility.facilityType,
+    facility.specialty,
+    facility.description,
+    facility.address,
+    facility.location,
+    wardStr,
+    wardLabel,
+    wardInfo?.name,
+    wardInfo?.hints,
+  ];
+
+  if (
+    fields.some(
+      (value) => typeof value === "string" && value.toLowerCase().includes(q),
+    )
+  ) {
+    return true;
+  }
+
+  return Boolean(
+    facility.services?.some((service) => service.toLowerCase().includes(q)),
+  );
+}
+
 /**
  * Calculates distance in kilometers between two geographic coordinates using the Haversine formula.
  */
@@ -195,22 +357,195 @@ export function calculateDistanceKm(
 }
 
 /**
- * Formats distance into a clean string (e.g. "1.8 km away" or "650 m away").
+ * Formats distance into a readable string (e.g. "350 m" or "1.2 km").
  */
 export function formatDistance(distanceKm: number | null | undefined): string | null {
-  if (distanceKm == null || isNaN(distanceKm)) return null;
-  if (distanceKm < 1) {
-    const meters = Math.round(distanceKm * 1000);
-    return `${meters} m away`;
+  if (distanceKm == null || !Number.isFinite(distanceKm) || distanceKm < 0) {
+    return null;
   }
-  return `${distanceKm.toFixed(1)} km away`;
+  const meters = Math.round(distanceKm * 1000);
+  if (meters < 1000) {
+    return `${meters} m`;
+  }
+  return `${distanceKm.toFixed(1)} km`;
 }
 
 /**
- * Generates a Google Maps directions URL targeting the exact facility coordinates.
+ * Sorts facilities from nearest to farthest when reference coordinates are available.
+ * Facilities missing valid coordinates are placed after those with calculated distances.
  */
-export function getDirectionsUrl(lat: number, lng: number, facilityName?: string): string {
-  const dest = `${lat},${lng}`;
-  const query = facilityName ? encodeURIComponent(facilityName) : dest;
-  return `https://www.google.com/maps/dir/?api=1&destination=${dest}&destination_place_id=&query=${query}`;
+export function sortFacilitiesByDistance<T extends HealthcareCoordinateLike>(
+  facilities: readonly T[],
+  userCoords: { lat: number; lng: number } | null | undefined,
+): Array<T & { distanceKm: number | null }> {
+  const withDistances = facilities.map((facility) => {
+    const distanceKm =
+      userCoords &&
+      hasValidCoordinates(userCoords.lat, userCoords.lng) &&
+      hasValidCoordinates(facility.latitude, facility.longitude)
+        ? calculateDistanceKm(
+            userCoords.lat,
+            userCoords.lng,
+            facility.latitude as number,
+            facility.longitude as number,
+          )
+        : null;
+
+    return {
+      ...facility,
+      distanceKm,
+    };
+  });
+
+  if (!userCoords || !hasValidCoordinates(userCoords.lat, userCoords.lng)) {
+    return withDistances;
+  }
+
+  return withDistances.sort((a, b) => {
+    if (a.distanceKm !== null && b.distanceKm !== null) {
+      return a.distanceKm - b.distanceKm;
+    }
+    if (a.distanceKm !== null) return -1;
+    if (b.distanceKm !== null) return 1;
+    return 0;
+  });
+}
+
+/**
+ * Generates a Google Maps directions URL targeting exact facility coordinates when available,
+ * or falls back to a facility name/address search when coordinates are missing.
+ */
+export function getDirectionsUrl(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  facilityName?: string,
+  address?: string,
+): string {
+  if (hasValidCoordinates(lat, lng)) {
+    const dest = `${lat},${lng}`;
+    const query = facilityName ? encodeURIComponent(facilityName) : dest;
+    return `https://www.google.com/maps/dir/?api=1&destination=${dest}&destination_place_id=&query=${query}`;
+  }
+  const searchQuery = [facilityName, address, "Avadi"]
+    .filter(Boolean)
+    .join(", ");
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(searchQuery)}`;
+}
+
+export const EMERGENCY_CATEGORY_SLOTS = [
+  {
+    key: "hospital",
+    categoryLabel: "Hospital",
+    filterCategory: "Hospitals",
+    emptyMessage: "No nearby hospital found.",
+  },
+  {
+    key: "pharmacy",
+    categoryLabel: "Pharmacy",
+    filterCategory: "Pharmacies",
+    emptyMessage: "No nearby pharmacy found.",
+  },
+  {
+    key: "clinic",
+    categoryLabel: "Clinic",
+    filterCategory: "Clinics",
+    emptyMessage: "No nearby clinic found.",
+  },
+  {
+    key: "pet_hospital",
+    categoryLabel: "Pet Hospital",
+    filterCategory: "Pet Hospitals",
+    emptyMessage: "No nearby pet hospital found.",
+  },
+] as const;
+
+export type EmergencyCategoryKey =
+  (typeof EMERGENCY_CATEGORY_SLOTS)[number]["key"];
+
+export interface EmergencyCategorySlot<T> {
+  key: EmergencyCategoryKey;
+  categoryLabel: string;
+  filterCategory: string;
+  emptyMessage: string;
+  facility: (T & { distanceKm: number }) | null;
+}
+
+/**
+ * Independently picks the single nearest approved facility with valid coordinates
+ * for each of the four categories: Hospital, Pharmacy, Clinic, and Pet Hospital.
+ * Never substitutes a facility from another category or fabricates missing coordinates.
+ */
+export function selectNearestEmergencyByCategory<
+  T extends HealthcareCategoryLike & HealthcareCoordinateLike,
+>(
+  facilities: readonly T[],
+  userCoords: { lat: number; lng: number } | null | undefined,
+): Array<EmergencyCategorySlot<T>> {
+  const hasValidUserCoords =
+    Boolean(userCoords) &&
+    hasValidCoordinates(userCoords?.lat, userCoords?.lng);
+
+  if (!hasValidUserCoords || !userCoords) {
+    return EMERGENCY_CATEGORY_SLOTS.map((slot) => ({
+      ...slot,
+      facility: null,
+    }));
+  }
+
+  const eligibleWithDistance: Array<T & { distanceKm: number }> = [];
+  for (const facility of facilities) {
+    const isApproved =
+      (!facility.status || facility.status === "APPROVED") &&
+      facility.isVerified !== false;
+    if (!isApproved) continue;
+    if (!hasValidCoordinates(facility.latitude, facility.longitude)) continue;
+
+    const distanceKm = calculateDistanceKm(
+      userCoords.lat,
+      userCoords.lng,
+      facility.latitude as number,
+      facility.longitude as number,
+    );
+    eligibleWithDistance.push({
+      ...facility,
+      distanceKm,
+    });
+  }
+
+  return EMERGENCY_CATEGORY_SLOTS.map((slot) => {
+    const candidates = eligibleWithDistance.filter((facility) =>
+      matchesHealthcareCategory(facility, slot.filterCategory),
+    );
+
+    if (candidates.length === 0) {
+      return {
+        ...slot,
+        facility: null,
+      };
+    }
+
+    let nearest = candidates[0];
+    for (let i = 1; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const diff = candidate.distanceKm - nearest.distanceKm;
+      if (diff < -0.0001) {
+        nearest = candidate;
+      } else if (Math.abs(diff) <= 0.0001) {
+        const candidateEmergency = Boolean(
+          candidate.is24x7 || candidate.hasEmergencyUnit,
+        );
+        const nearestEmergency = Boolean(
+          nearest.is24x7 || nearest.hasEmergencyUnit,
+        );
+        if (candidateEmergency && !nearestEmergency) {
+          nearest = candidate;
+        }
+      }
+    }
+
+    return {
+      ...slot,
+      facility: nearest,
+    };
+  });
 }

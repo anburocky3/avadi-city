@@ -13,6 +13,7 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { Volunteer } from "@/types/volunteer";
+import { formatCardLocality } from "@/utils/helper";
 import { StatusBadge } from "./StatusBadge";
 import { RequestContactModal } from "./RequestContactModal";
 
@@ -254,10 +255,15 @@ export const CitizenDirectory: React.FC<CitizenDirectoryProps> = ({
                         )}
                       </div>
 
-                      <p className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5">
-                        <MapPin size={11} className="text-primary" />
-                        Ward {vol.ward} · Age {vol.age} · {vol.gender}
-                        {vol.contact.area && ` · ${vol.contact.area}`}
+                      <p
+                        title={vol.contact.area}
+                        className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5"
+                      >
+                        <MapPin size={11} className="text-primary shrink-0" />
+                        <span className="truncate">
+                          {formatCardLocality(vol.contact.area)} · Age {vol.age}{" "}
+                          · {vol.gender}
+                        </span>
                       </p>
                     </div>
                   </div>

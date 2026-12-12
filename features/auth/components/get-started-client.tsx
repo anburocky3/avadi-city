@@ -13,7 +13,6 @@ import {
   Loader2,
   LocateFixed,
   CheckCircle2,
-  Building2,
   X,
   Search,
   AlertCircle,
@@ -21,14 +20,43 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
-import { validateAndMatchAvadiLocation } from "@/lib/location-matcher";
-import { ALL_AVADI_STREETS, StreetItem } from "@/lib/wards";
+import { isWithinAvadiBounds } from "@/lib/coordinates";
+import {
+  ALL_AVADI_STREETS,
+  ForwardGeocodeCandidate,
+  StreetItem,
+  StrictWardMatchStatus,
+  forwardGeocodeAvadi,
+  getAvadiStreetCoordinates,
+  reverseGeocodeAvadiStrict,
+} from "@/lib/wards";
 import Link from "next/link";
+
+const MapLocationPicker = dynamic(
+  () => import("@/components/ui/MapLocationPicker"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="space-y-2">
+        <div className="w-full h-11 rounded-xl bg-slate-100 dark:bg-slate-800/80 animate-pulse" />
+        <div className="w-full h-64 sm:h-72 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-center">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-400">
+            <Loader2 size={16} className="animate-spin text-primary" />
+            <span>Loading interactive map...</span>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+);
+
+const DEFAULT_AVADI_CENTER = { lat: 13.1169, lng: 80.0972 };
 import {
   stepContactSchema,
   stepOtpSchema,
@@ -80,25 +108,32 @@ export default function GetStartedClient() {
   const [otpValues, setOtpValues] = useState(["", "", "", ""]);
   const [resendCountdown, setResendCountdown] = useState(30);
 
-  // Step 3 Location & Ward Mapping States
-  // const [isLocating, setIsLocating] = useState(false);
-  // const [locationStatus, setLocationStatus] = useState("");
-  // const [locationError, setLocationError] = useState("");
-  // const [autoMatchedWard, setAutoMatchedWard] = useState<{
-  //   id: number;
-  //   name: string;
-  //   streetName: string;
-  //   hints: string;
-  // } | null>(null);
-  // const [outOfBoundsMsg, setOutOfBoundsMsg] = useState<{
-  //   title: string;
-  //   desc: string;
-  // } | null>(null);
-
+  // Step 3 Interactive Map & Location Selection States
   const [streetQuery, setStreetQuery] = useState("");
   const [streetResults, setStreetResults] = useState<StreetItem[]>([]);
-  const [selectedStreetItem, setSelectedStreetItem] =
-    useState<StreetItem | null>(null);
+  const [osmResults, setOsmResults] = useState<ForwardGeocodeCandidate[]>([]);
+  const [isSearchingMap, setIsSearchingMap] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [mapCoords, setMapCoords] = useState<{ lat: number; lng: number }>(
+    DEFAULT_AVADI_CENTER,
+  );
+  const [mapZoom, setMapZoom] = useState(13);
+  const [hasSelectedLocation, setHasSelectedLocation] = useState(false);
+  const [selectedAddress, setSelectedAddress] = useState("");
+  const [selectedLocality, setSelectedLocality] = useState("");
+  const [resolvedWardNo, setResolvedWardNo] = useState<number | null>(null);
+  const [wardMatchStatus, setWardMatchStatus] = useState<
+    "IDLE" | StrictWardMatchStatus
+  >("IDLE");
+  const [isResolvingLocation, setIsResolvingLocation] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [geocodeError, setGeocodeError] = useState<string | null>(null);
+
+  const geocodeAbortRef = useRef<AbortController | null>(null);
+  const geocodeReqSeqRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchReqSeqRef = useRef(0);
 
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
 
@@ -168,11 +203,17 @@ export default function GetStartedClient() {
     defaultValues: {
       wardNumber: 0,
       streetName: "",
+      address: "",
+      latitude: DEFAULT_AVADI_CENTER.lat,
+      longitude: DEFAULT_AVADI_CENTER.lng,
     },
   });
 
   const currentWardNumber = watchWard("wardNumber");
   const currentStreetName = watchWard("streetName");
+  const currentAddress = watchWard("address");
+  const currentLatitude = watchWard("latitude");
+  const currentLongitude = watchWard("longitude");
 
   // --- HANDLERS ---
 
@@ -277,121 +318,250 @@ export default function GetStartedClient() {
     setStep("location");
   };
 
+  const syncResolvedLocationToForm = useCallback(
+    (payload: {
+      lat: number;
+      lng: number;
+      streetName: string;
+      address: string;
+      wardNo: number | null;
+      status: StrictWardMatchStatus;
+    }) => {
+      setMapCoords({ lat: payload.lat, lng: payload.lng });
+      setHasSelectedLocation(true);
+      setSelectedLocality(payload.streetName);
+      setSelectedAddress(payload.address);
+      setResolvedWardNo(payload.wardNo);
+      setWardMatchStatus(payload.status);
+
+      setValueWard("latitude", payload.lat, { shouldValidate: true });
+      setValueWard("longitude", payload.lng, { shouldValidate: true });
+      setValueWard("streetName", payload.streetName, { shouldValidate: true });
+      setValueWard("address", payload.address, { shouldValidate: true });
+      setValueWard("wardNumber", payload.wardNo ?? 0, { shouldValidate: true });
+
+      setFormData((prev) => ({
+        ...prev,
+        latitude: payload.lat,
+        longitude: payload.lng,
+        streetName: payload.streetName,
+        address: payload.address,
+        wardNumber: payload.wardNo ?? 0,
+      }));
+    },
+    [setValueWard],
+  );
+
+  useEffect(() => {
+    return () => {
+      geocodeAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const query = streetQuery.trim();
+    if (query.length < 3) {
+      searchAbortRef.current?.abort();
+      setOsmResults([]);
+      setIsSearchingMap(false);
+      setSearchError(null);
+      return;
+    }
+
+    const reqSeq = ++searchReqSeqRef.current;
+    const timer = setTimeout(async () => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      setIsSearchingMap(true);
+      setSearchError(null);
+
+      try {
+        const matches = await forwardGeocodeAvadi(query, controller.signal);
+        if (reqSeq !== searchReqSeqRef.current) return;
+        setOsmResults(matches);
+      } catch (err: any) {
+        if (err?.name === "AbortError" || reqSeq !== searchReqSeqRef.current) {
+          return;
+        }
+        setOsmResults([]);
+        setSearchError(
+          "Could not search online map addresses right now. Pick a local street suggestion or drop a pin directly on the map.",
+        );
+      } finally {
+        if (reqSeq === searchReqSeqRef.current) {
+          setIsSearchingMap(false);
+        }
+      }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [streetQuery]);
+
   const handleStreetSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setStreetQuery(value);
-    setSelectedStreetItem(null);
+    setSearchError(null);
 
     if (!value.trim()) {
       setStreetResults([]);
+      setOsmResults([]);
       return;
     }
 
     const searchTerm = value.toLowerCase().trim();
     const filtered = ALL_AVADI_STREETS.filter((item) =>
       item.streetName.toLowerCase().includes(searchTerm),
-    ).slice(0, 15);
+    ).slice(0, 8);
 
     setStreetResults(filtered);
   };
 
   const handleSelectStreetItem = (item: StreetItem) => {
-    setSelectedStreetItem(item);
+    searchAbortRef.current?.abort();
+    geocodeAbortRef.current?.abort();
+    geocodeReqSeqRef.current += 1;
+
+    const coords = getAvadiStreetCoordinates(item);
+    const formattedAddress = `${item.streetName}, Avadi, Tamil Nadu`;
+
     setStreetQuery(item.streetName);
     setStreetResults([]);
+    setOsmResults([]);
+    setMapError(null);
+    setGeocodeError(null);
+    setSearchError(null);
+    setIsResolvingLocation(false);
+    setMapZoom(16);
 
-    setValueWard("wardNumber", item.wardNo, { shouldValidate: true });
-    setValueWard("streetName", item.streetName, { shouldValidate: true });
-    setFormData((prev) => ({
-      ...prev,
-      wardNumber: item.wardNo,
+    syncResolvedLocationToForm({
+      lat: coords.lat,
+      lng: coords.lng,
       streetName: item.streetName,
-    }));
+      address: formattedAddress,
+      wardNo: item.wardNo,
+      status: "MATCHED",
+    });
   };
 
-  // const handleRequestLocation = () => {
-  //   if (!navigator.geolocation) {
-  //     setLocationError("Geolocation is not supported by your browser.");
-  //     return;
-  //   }
+  const handleSelectOsmCandidate = (candidate: ForwardGeocodeCandidate) => {
+    searchAbortRef.current?.abort();
+    geocodeAbortRef.current?.abort();
+    geocodeReqSeqRef.current += 1;
 
-  //   setIsLocating(true);
-  //   setLocationError("");
-  //   setOutOfBoundsMsg(null);
-  //   setAutoMatchedWard(null);
-  //   setLocationStatus("Acquiring satellite / GPS lock...");
+    setStreetQuery(candidate.streetName);
+    setStreetResults([]);
+    setOsmResults([]);
+    setMapError(null);
+    setGeocodeError(null);
+    setSearchError(null);
+    setIsResolvingLocation(false);
+    setMapZoom(16);
 
-  //   navigator.geolocation.getCurrentPosition(
-  //     async (position) => {
-  //       try {
-  //         const { latitude, longitude, accuracy } = position.coords;
-  //         setLocationStatus("Translating GPS coordinates...");
+    syncResolvedLocationToForm({
+      lat: candidate.lat,
+      lng: candidate.lng,
+      streetName: candidate.streetName,
+      address: candidate.address,
+      wardNo: candidate.wardNo,
+      status: candidate.status,
+    });
+  };
 
-  //         const res = await fetch(
-  //           `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&addressdetails=1`,
-  //           { headers: { "Accept-Language": "en-US,en;q=0.9" } },
-  //         );
+  const handleMapLocationSelect = useCallback(
+    (lat: number, lng: number) => {
+      setApiError("");
+      setMapError(null);
 
-  //         if (!res.ok) throw new Error("Failed to resolve address.");
+      if (!isWithinAvadiBounds(lat, lng)) {
+        setMapError(
+          "Selected location is outside the supported Avadi area. Please place the pin within Avadi.",
+        );
+        setWardMatchStatus("OUT_OF_AVADI");
+        setResolvedWardNo(null);
+        setValueWard("wardNumber", 0, { shouldValidate: true });
+        return;
+      }
 
-  //         const data = await res.json();
-  //         setLocationStatus("Verifying municipal boundaries...");
+      setMapCoords({ lat, lng });
+      setHasSelectedLocation(true);
+      setGeocodeError(null);
+      setValueWard("latitude", lat, { shouldValidate: true });
+      setValueWard("longitude", lng, { shouldValidate: true });
+    },
+    [setValueWard],
+  );
 
-  //         const result = validateAndMatchAvadiLocation(
-  //           data.address || {},
-  //           accuracy,
-  //         );
+  const handleMapReverseGeocode = useCallback(
+    async (lat: number, lng: number) => {
+      geocodeAbortRef.current?.abort();
+      const controller = new AbortController();
+      geocodeAbortRef.current = controller;
+      const reqSeq = ++geocodeReqSeqRef.current;
 
-  //         if (
-  //           result.status === "LOW_ACCURACY" ||
-  //           result.status === "OUT_OF_BOUNDS"
-  //         ) {
-  //           setOutOfBoundsMsg({
-  //             title: "Location Notice",
-  //             desc: `Could not verify exact Avadi coordinates. Please select your street manually below.`,
-  //           });
-  //         } else if (result.status === "EXACT_MATCH" && result.match) {
-  //           const matchedWardObj = {
-  //             id: result.match.wardNo,
-  //             name: result.match.wardCode || `Ward ${result.match.wardNo}`,
-  //             streetName: result.match.streetName,
-  //             hints: `GPS verified in Avadi (${result.match.streetName})`,
-  //           };
-  //           setAutoMatchedWard(matchedWardObj);
-  //           setValueWard("wardNumber", result.match.wardNo, {
-  //             shouldValidate: true,
-  //           });
-  //           setValueWard("streetName", result.match.streetName, {
-  //             shouldValidate: true,
-  //           });
-  //           setFormData((prev) => ({
-  //             ...prev,
-  //             wardNumber: result.match!.wardNo,
-  //             streetName: result.match!.streetName,
-  //           }));
-  //         }
-  //       } catch {
-  //         setLocationError(
-  //           "Could not verify GPS location. Please choose manually.",
-  //         );
-  //       } finally {
-  //         setIsLocating(false);
-  //         setLocationStatus("");
-  //       }
-  //     },
-  //     () => {
-  //       setIsLocating(false);
-  //       setLocationStatus("");
-  //       setLocationError(
-  //         "Location permission denied. Please pick your ward manually.",
-  //       );
-  //     },
-  //     { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
-  //   );
-  // };
+      setIsResolvingLocation(true);
+      setGeocodeError(null);
+      setStreetResults([]);
+      setOsmResults([]);
+
+      try {
+        const result = await reverseGeocodeAvadiStrict(
+          lat,
+          lng,
+          controller.signal,
+        );
+        if (reqSeq !== geocodeReqSeqRef.current) return;
+
+        syncResolvedLocationToForm({
+          lat,
+          lng,
+          streetName: result.streetName,
+          address: result.address,
+          wardNo: result.wardNo,
+          status: result.status,
+        });
+      } catch (err: any) {
+        if (err?.name === "AbortError" || reqSeq !== geocodeReqSeqRef.current) {
+          return;
+        }
+        setResolvedWardNo(null);
+        setWardMatchStatus("WARD_NOT_FOUND");
+        setSelectedAddress("");
+        setSelectedLocality("");
+        setValueWard("wardNumber", 0, { shouldValidate: true });
+        setValueWard("streetName", "", { shouldValidate: true });
+        setValueWard("address", "", { shouldValidate: true });
+        setGeocodeError(
+          "Unable to reverse-geocode this pin right now. Search your street above or try adjusting the pin.",
+        );
+      } finally {
+        if (reqSeq === geocodeReqSeqRef.current) {
+          setIsResolvingLocation(false);
+        }
+      }
+    },
+    [setValueWard, syncResolvedLocationToForm],
+  );
 
   const handleCompleteOnboarding = async () => {
-    if (!isValidWard) return;
+    if (
+      !hasSelectedLocation ||
+      !isWithinAvadiBounds(currentLatitude, currentLongitude)
+    ) {
+      setApiError(
+        "Please select a valid residential location within Avadi on the map.",
+      );
+      return;
+    }
+
+    if (wardMatchStatus !== "MATCHED" || !resolvedWardNo || !isValidWard) {
+      setApiError(
+        "We could not identify the municipal ward for the selected pin. Please adjust the pin or search your street above.",
+      );
+      return;
+    }
+
     setApiError("");
 
     let notificationStatus: NotificationPromptStatus = "unsupported";
@@ -417,6 +587,9 @@ export default function GetStartedClient() {
         ...formData,
         wardNumber: currentWardNumber,
         streetName: currentStreetName,
+        address: currentAddress,
+        latitude: currentLatitude,
+        longitude: currentLongitude,
         notification_enabled: notificationStatus === "granted",
         notification_permission: notificationStatus,
       };
@@ -983,254 +1156,202 @@ export default function GetStartedClient() {
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -20 }}
                 transition={{ duration: 0.25 }}
-                className="space-y-6"
+                className="space-y-5"
               >
                 <div>
                   <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                    Choose your ward
+                    Where do you live?
                   </h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 font-medium leading-relaxed">
-                    Search your street to map your ward for localized civic
-                    alerts.
+                    Select your residential location on the map to receive
+                    localized civic alerts and community updates.
                   </p>
                 </div>
 
-                {/* {isLocating && locationStatus && (
-                  <div className="p-4 bg-primary/5 border border-primary/20 rounded-2xl flex items-center justify-center space-x-2.5 text-primary text-xs font-bold animate-pulse">
-                    <Loader2 size={16} className="animate-spin shrink-0" />
-                    <span>{locationStatus}</span>
+                {/* Street & Locality Search */}
+                <div className="space-y-2 relative">
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      {isSearchingMap ? (
+                        <Loader2 size={16} className="animate-spin text-primary" />
+                      ) : (
+                        <Search size={16} />
+                      )}
+                    </span>
+                    <input
+                      type="text"
+                      value={streetQuery}
+                      onChange={handleStreetSearchChange}
+                      placeholder="Search street or locality (e.g. Kamaraj Nagar, MTH Road)..."
+                      className="w-full h-11 pl-10 pr-9 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950 text-slate-900 dark:text-white placeholder-slate-400 font-medium text-sm focus:ring-2 focus:ring-primary/50 focus:outline-none transition"
+                    />
+                    {streetQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStreetQuery("");
+                          setStreetResults([]);
+                          setOsmResults([]);
+                          setSearchError(null);
+                        }}
+                        aria-label="Clear location search"
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        <X size={16} />
+                      </button>
+                    )}
                   </div>
-                )}
 
-                {locationError && (
-                  <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl text-rose-600 dark:text-rose-400 text-xs font-bold leading-relaxed">
-                    {locationError}
-                  </div>
-                )}
-
-                {outOfBoundsMsg && (
-                  <div className="p-4 bg-amber-500/10 dark:bg-amber-950/30 border border-amber-500/30 rounded-2xl text-left space-y-1.5">
-                    <div className="flex items-center space-x-2 text-amber-600 dark:text-amber-400 font-bold text-xs uppercase tracking-wider">
-                      <ShieldAlert size={16} />
-                      <span>{outOfBoundsMsg.title}</span>
-                    </div>
-                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-medium">
-                      {outOfBoundsMsg.desc}
+                  {searchError && (
+                    <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 px-1">
+                      {searchError}
                     </p>
-                  </div>
-                )} */}
+                  )}
 
-                <div className="space-y-4">
-                  {/* {autoMatchedWard ? (
-                    <div className="p-5 bg-emerald-500/10 dark:bg-emerald-950/20 border border-emerald-500/30 rounded-2xl text-center space-y-1.5 shadow-xs">
-                      <div className="w-10 h-10 rounded-full bg-emerald-500 text-white flex items-center justify-center mx-auto mb-2 shadow-sm">
-                        <CheckCircle2 size={22} />
-                      </div>
-                      <p className="text-[10px] uppercase tracking-wider font-black text-emerald-600 dark:text-emerald-400">
-                        Verified GPS Location
-                      </p>
-                      <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                        Ward {autoMatchedWard.id}
-                      </h3>
-                      <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                        {autoMatchedWard.streetName}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setAutoMatchedWard(null)}
-                        className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold underline pt-1 inline-block cursor-pointer"
-                      >
-                        Change mapped ward
-                      </button>
-                    </div>
-                  ) : selectedStreetItem ? (
-                    <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl text-center space-y-1.5 shadow-xs">
-                      <p className="text-[10px] uppercase tracking-wider font-black text-emerald-600 dark:text-emerald-400">
-                        Selected Street
-                      </p>
-                      <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                        Ward {selectedStreetItem.wardNo}
-                      </h3>
-                      <p className="text-sm font-bold text-slate-700 dark:text-slate-300 capitalize">
-                        {selectedStreetItem.streetName}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedStreetItem(null);
-                          setStreetQuery("");
-                          setValueWard("wardNumber", 0, {
-                            shouldValidate: true,
-                          });
-                          setValueWard("streetName", "", {
-                            shouldValidate: true,
-                          });
-                        }}
-                        className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold underline pt-1 inline-block cursor-pointer"
-                      >
-                        Search a different street
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3.5">
-                      <div className="relative mt-2">
-                        <span className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
-                          <Search size={18} />
-                        </span>
-                        <input
-                          type="text"
-                          value={streetQuery}
-                          onChange={handleStreetSearchChange}
-                          placeholder="Search street (e.g. MTH Road, Kamaraj Nagar)..."
-                          className="w-full h-12 pl-11 pr-10 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 font-medium text-base sm:text-sm focus:ring-2 focus:ring-primary/50 focus:outline-none transition shadow-2xs"
-                        />
-                        {streetQuery && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setStreetQuery("");
-                              setStreetResults([]);
-                            }}
-                            className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                          >
-                            <X size={18} />
-                          </button>
-                        )}
-                      </div>
-
-                      {streetResults.length > 0 && (
-                        <ul className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-slate-900 shadow-xl max-h-56 overflow-y-auto text-left">
-                          {streetResults.map((item) => (
-                            <li
-                              key={item.id}
-                              onClick={() => handleSelectStreetItem(item)}
-                              className="p-3.5 hover:bg-orange-50/80 dark:hover:bg-slate-800/80 cursor-pointer flex items-start gap-3 transition group"
-                            >
-                              <div className="p-2 rounded-xl bg-orange-100/70 dark:bg-orange-950/40 text-primary shrink-0 mt-0.5 group-hover:bg-primary group-hover:text-white transition shadow-2xs">
-                                <MapPin size={16} />
-                              </div>
-                              <div className="flex-1 min-w-0 space-y-1">
-                                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 capitalize">
-                                  {item.streetName.toLocaleLowerCase("en-IN")}
-                                </p>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 group-hover:bg-primary/10 group-hover:text-primary text-[11px] font-extrabold transition">
-                                  <Building2 size={12} className="shrink-0" />
-                                  <span>Ward {item.wardNo}</span>
-                                </span>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          disabled={isLocating}
-                          onClick={handleRequestLocation}
-                          className="w-full h-12 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 rounded-2xl font-bold transition text-sm flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                  {/* Combined Street & Map Search Suggestions */}
+                  {(streetResults.length > 0 || osmResults.length > 0) && (
+                    <ul className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/70 bg-white dark:bg-slate-900 shadow-xl max-h-52 overflow-y-auto text-left z-20 relative">
+                      {streetResults.map((item) => (
+                        <li
+                          key={item.id}
+                          onClick={() => handleSelectStreetItem(item)}
+                          className="px-3.5 py-2.5 hover:bg-orange-50/80 dark:hover:bg-slate-800/80 cursor-pointer flex items-center gap-3 transition group"
                         >
-                          <LocateFixed size={16} className="text-primary" />
-                          <span>Detect Ward Using GPS</span>
-                        </button>
-                      </div>
-                    </div>
-                  )} */}
-
-                  {selectedStreetItem ? (
-                    <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl text-center space-y-1.5 shadow-xs">
-                      <p className="text-[10px] uppercase tracking-wider font-black text-emerald-600 dark:text-emerald-400">
-                        Selected Street
-                      </p>
-                      <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                        Ward {selectedStreetItem.wardNo}
-                      </h3>
-                      <p className="text-sm font-bold text-slate-700 dark:text-slate-300 capitalize">
-                        {selectedStreetItem.streetName}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedStreetItem(null);
-                          setStreetQuery("");
-                          setValueWard("wardNumber", 0, {
-                            shouldValidate: true,
-                          });
-                          setValueWard("streetName", "", {
-                            shouldValidate: true,
-                          });
-                        }}
-                        className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 font-bold underline pt-1 inline-block cursor-pointer"
-                      >
-                        Search a different street
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3.5">
-                      <div className="relative mt-2">
-                        <span className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
-                          <Search size={18} />
-                        </span>
-                        <input
-                          type="text"
-                          value={streetQuery}
-                          onChange={handleStreetSearchChange}
-                          placeholder="Search street (e.g. MTH Road, Kamaraj Nagar)..."
-                          className="w-full h-12 pl-11 pr-10 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 font-medium text-base sm:text-sm focus:ring-2 focus:ring-primary/50 focus:outline-none transition shadow-2xs"
-                        />
-                        {streetQuery && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setStreetQuery("");
-                              setStreetResults([]);
-                            }}
-                            className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                          >
-                            <X size={18} />
-                          </button>
-                        )}
-                      </div>
-
-                      {streetResults.length > 0 && (
-                        <ul className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-slate-900 shadow-xl max-h-56 overflow-y-auto text-left">
-                          {streetResults.map((item) => (
-                            <li
-                              key={item.id}
-                              onClick={() => handleSelectStreetItem(item)}
-                              className="p-3.5 hover:bg-orange-50/80 dark:hover:bg-slate-800/80 cursor-pointer flex items-start gap-3 transition group"
-                            >
-                              <div className="p-2 rounded-xl bg-orange-100/70 dark:bg-orange-950/40 text-primary shrink-0 mt-0.5 group-hover:bg-primary group-hover:text-white transition shadow-2xs">
-                                <MapPin size={16} />
-                              </div>
-                              <div className="flex-1 min-w-0 space-y-1">
-                                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 capitalize">
-                                  {item.streetName.toLocaleLowerCase("en-IN")}
-                                </p>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 group-hover:bg-primary/10 group-hover:text-primary text-[11px] font-extrabold transition">
-                                  <Building2 size={12} className="shrink-0" />
-                                  <span>Ward {item.wardNo}</span>
-                                </span>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {/* <div className="pt-1">
-                        <button
-                          type="button"
-                          disabled={isLocating}
-                          onClick={handleRequestLocation}
-                          className="w-full h-12 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 rounded-2xl font-bold transition text-sm flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                          <div className="p-1.5 rounded-lg bg-orange-100/70 dark:bg-orange-950/50 text-primary shrink-0 group-hover:bg-primary group-hover:text-white transition">
+                            <MapPin size={14} />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate capitalize">
+                              {item.streetName.toLocaleLowerCase("en-IN")}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                              Avadi Municipal Area
+                            </p>
+                          </div>
+                        </li>
+                      ))}
+                      {osmResults.map((candidate) => (
+                        <li
+                          key={candidate.id}
+                          onClick={() => handleSelectOsmCandidate(candidate)}
+                          className="px-3.5 py-2.5 hover:bg-orange-50/80 dark:hover:bg-slate-800/80 cursor-pointer flex items-center gap-3 transition group"
                         >
-                          <LocateFixed size={16} className="text-primary" />
-                          <span>Detect Ward Using GPS</span>
-                        </button>
-                      </div> */}
+                          <div className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 shrink-0 group-hover:bg-primary group-hover:text-white transition">
+                            <LocateFixed size={14} />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {candidate.streetName}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                              {candidate.address}
+                            </p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Interactive Map Picker */}
+                <div className="space-y-2.5">
+                  <MapLocationPicker
+                    defaultLat={mapCoords.lat}
+                    defaultLng={mapCoords.lng}
+                    zoom={mapZoom}
+                    notifyOnMount={false}
+                    mapHeightClassName="h-64 sm:h-72"
+                    currentLocationLabel="Use My Current Location"
+                    locationButtonIcon="pin"
+                    onLocationSelect={handleMapLocationSelect}
+                    onReverseGeocode={handleMapReverseGeocode}
+                    onError={(msg) => setMapError(msg)}
+                  />
+
+                  {mapError && (
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-start gap-2">
+                      <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                      <span>{mapError}</span>
+                    </div>
+                  )}
+
+                  {geocodeError && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-start gap-2">
+                      <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                      <span>{geocodeError}</span>
                     </div>
                   )}
                 </div>
+
+                {/* Selected Location Summary */}
+                {isResolvingLocation ? (
+                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 flex items-center gap-3 text-xs font-bold text-slate-600 dark:text-slate-300">
+                    <Loader2 size={16} className="animate-spin text-primary shrink-0" />
+                    <span>Resolving residential address & coordinates...</span>
+                  </div>
+                ) : hasSelectedLocation ? (
+                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/80 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
+                          <MapPin size={12} className="shrink-0" />
+                          <span>Selected Location</span>
+                        </p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white leading-snug break-words">
+                          {selectedAddress ||
+                            selectedLocality ||
+                            "Pinned Location"}
+                        </p>
+                      </div>
+                      {wardMatchStatus === "MATCHED" && (
+                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[10px] font-extrabold">
+                          <CheckCircle2 size={11} />
+                          <span>Verified</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/80">
+                      <div className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400 block">
+                          Latitude
+                        </span>
+                        <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                          {mapCoords.lat.toFixed(6)}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400 block">
+                          Longitude
+                        </span>
+                        <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 tabular-nums">
+                          {mapCoords.lng.toFixed(6)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {(wardMatchStatus === "OUT_OF_AVADI" ||
+                      wardMatchStatus === "WARD_NOT_FOUND") && (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-start gap-2">
+                        <ShieldAlert size={15} className="shrink-0 mt-0.5" />
+                        <span>
+                          {wardMatchStatus === "OUT_OF_AVADI"
+                            ? "Selected location appears outside the supported Avadi area. Please move the pin inside Avadi Corporation limits."
+                            : "We could not match this pin to an Avadi ward boundary yet. Please adjust the pin slightly or select your street from the search bar above."}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 text-xs font-medium text-slate-500 dark:text-slate-400 text-center">
+                    Click{" "}
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      Use My Current Location
+                    </span>
+                    , search your street above, or tap anywhere on the map to
+                    place your residential pin.
+                  </div>
+                )}
 
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-4">
                   <div className="flex space-x-3">
@@ -1245,7 +1366,12 @@ export default function GetStartedClient() {
                     <button
                       type="button"
                       disabled={
-                        !isValidWard || isSubmitting || isRequestingPermission
+                        !hasSelectedLocation ||
+                        !isValidWard ||
+                        wardMatchStatus !== "MATCHED" ||
+                        isResolvingLocation ||
+                        isSubmitting ||
+                        isRequestingPermission
                       }
                       onClick={handleCompleteOnboarding}
                       className="flex-1 h-13 bg-primary hover:bg-orange-600 active:scale-[0.98] disabled:opacity-50 text-white rounded-2xl font-bold shadow-lg shadow-primary/25 transition flex items-center justify-center space-x-2 text-sm cursor-pointer"
@@ -1261,7 +1387,7 @@ export default function GetStartedClient() {
                         </>
                       ) : (
                         <>
-                          <span>Confirm & Finish</span>
+                          <span>Confirm Location & Finish</span>
                           <ArrowRight size={18} />
                         </>
                       )}

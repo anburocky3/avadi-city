@@ -28,6 +28,7 @@ import { motion, AnimatePresence } from "framer-motion";
 
 // Shared components path mapping
 import { Card, Badge, Modal, EmptyState } from "@/components/shared-components";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import type { ServiceProvider } from "@/features/local-services/types";
 
 export interface ServiceCategory {
@@ -384,8 +385,14 @@ export const ServicesClient: React.FC<ServicesClientProps> = ({
                         <span>{t("verified")}</span>
                       </span>
                     )}
-                    <span className="bg-slate-900/80 backdrop-blur-md text-white font-extrabold text-[10px] px-2.5 py-1 rounded-lg shadow-md">
-                      Ward {provider.ward}
+                    <span
+                      title={provider.address}
+                      className="inline-flex items-center gap-1 bg-slate-900/80 backdrop-blur-md text-white font-extrabold text-[10px] px-2.5 py-1 rounded-lg shadow-md max-w-[75%]"
+                    >
+                      <MapPin size={10} className="shrink-0 text-primary" />
+                      <span className="truncate">
+                        {formatCardLocality(provider.address)}
+                      </span>
                     </span>
                   </div>
 
@@ -469,21 +476,22 @@ export const ServicesClient: React.FC<ServicesClientProps> = ({
                     </div>
                   </div>
 
-                  {/* Bottom Action Footer */}
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
-                    <span className="text-xs font-medium text-slate-400 dark:text-slate-500 truncate max-w-[50%] flex items-center">
+                  {/* Bottom Street Stub & Action Footer */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <p
+                      title={provider.address}
+                      className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-start gap-1.5 leading-snug"
+                    >
                       <MapPin
-                        size={12}
-                        className="mr-1 shrink-0 text-slate-400"
+                        size={13}
+                        className="mt-0.5 shrink-0 text-primary"
                       />
-                      <span className="truncate">
-                        {provider.address
-                          ? `${provider.address} · Ward ${provider.ward}`
-                          : `Ward ${provider.ward}`}
+                      <span className="line-clamp-1">
+                        {formatCardStreetStub(provider.address)}
                       </span>
-                    </span>
+                    </p>
 
-                    <div className="flex items-center space-x-2 shrink-0">
+                    <div className="flex items-center justify-end space-x-2">
                       <button
                         onClick={(e) => handleCallProvider(provider, e)}
                         className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center space-x-1.5 cursor-pointer active:scale-95"
@@ -612,10 +620,9 @@ export const ServicesClient: React.FC<ServicesClientProps> = ({
                 <span className="text-slate-400 font-semibold">
                   {t("servingArea")}:
                 </span>
-                <span className="font-bold text-slate-700 dark:text-slate-300">
-                  {selectedProvider.address
-                    ? `${selectedProvider.address} (Ward ${selectedProvider.ward})`
-                    : `${t("ward")} ${selectedProvider.ward} & ${t("surroundingWards")}`}
+                <span className="font-bold text-slate-700 dark:text-slate-300 text-right">
+                  {selectedProvider.address ||
+                    formatCardLocality(selectedProvider.address)}
                 </span>
               </div>
               <div className="flex justify-between">
