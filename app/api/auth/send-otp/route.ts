@@ -1,10 +1,22 @@
 import { NextResponse } from "next/server";
 import { stepContactSchema } from "@/lib/validations/onboarding";
 import { prisma } from "@/lib/prisma";
+import { parseJsonBody } from "@/lib/api-utils";
+import { isDevOtpEnabled, resetOtpAttempts } from "@/lib/auth";
+
+const RESEND_COOLDOWN_MS = 25 * 1000;
 
 export async function POST(req: Request) {
+  const devOtpActive = isDevOtpEnabled();
+
   try {
-    const body = await req.json();
+    const body = await parseJsonBody(req);
+    if (!body) {
+      return NextResponse.json(
+        { error: "Invalid request payload." },
+        { status: 400 },
+      );
+    }
 
     // 1. Validate payload against shared schema
     const validation = stepContactSchema.safeParse(body);
@@ -15,54 +27,82 @@ export async function POST(req: Request) {
       );
     }
 
-    const { email, phone } = validation.data;
+    const email = validation.data.email.trim().toLowerCase();
+    const phone = validation.data.phone.trim();
 
     // 2. CHECK FOR DUPLICATES: Block if email OR mobile already exists
     const existingUser = await prisma.user.findFirst({
       where: {
         OR: [{ email }, { phone }],
       },
+      select: { id: true },
     });
 
     if (existingUser) {
       return NextResponse.json(
-        { error: "Email/mobile is already exist in our system" },
+        { error: "Email or mobile number is already registered." },
         { status: 409 }, // 409 Conflict
       );
     }
 
-    // 3. Set default demo OTP "1234" in development only, otherwise random 4 digits
-    const isDevMode = process.env.NODE_ENV !== "production";
+    // 3. Enforce resend cooldown in production (and prevent spam bursts)
+    if (!devOtpActive) {
+      const latestToken = await prisma.verificationToken.findFirst({
+        where: { email },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true },
+      });
 
-    const otp = isDevMode
+      if (
+        latestToken &&
+        Date.now() - latestToken.createdAt.getTime() < RESEND_COOLDOWN_MS
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Please wait a moment before requesting another verification code.",
+          },
+          { status: 429 },
+        );
+      }
+    }
+
+    // 4. Use demo OTP "1234" only when dev OTP mode is explicitly enabled
+    const otp = devOtpActive
       ? "1234"
       : Math.floor(1000 + Math.random() * 9000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    // 4. Save/Update OTP using an atomic transaction
+    // 5. Invalidate previous OTPs and save the latest code atomically
     await prisma.$transaction([
       prisma.verificationToken.deleteMany({ where: { email } }),
       prisma.verificationToken.create({
         data: { email, otp, expiresAt },
       }),
     ]);
+    resetOtpAttempts(email);
 
-    console.log(`[DEV ONLY] OTP for ${email} (${phone}): ${otp}`);
+    if (devOtpActive) {
+      console.log(`[DEV ONLY] OTP for ${email} (${phone}): ${otp}`);
+    }
 
     return NextResponse.json(
       {
         success: true,
         message: "Verification code sent successfully.",
-        // Send the demo code back to the frontend in development mode
-        demoOtp: isDevMode ? otp : undefined,
+        ...(devOtpActive ? { demoOtp: otp } : {}),
       },
       { status: 200 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Send OTP Error:", error);
-    const isDevMode = process.env.NODE_ENV !== "production";
+    const errObj =
+      error && typeof error === "object"
+        ? (error as { code?: string; message?: string })
+        : {};
+    const msg = String(errObj.message || "");
 
-    if (isDevMode) {
+    if (devOtpActive && (errObj.code === "P1001" || /ECONNREFUSED/i.test(msg))) {
       return NextResponse.json(
         {
           success: true,
@@ -73,7 +113,7 @@ export async function POST(req: Request) {
       );
     }
 
-    if (error.message?.includes("pool timeout") || error.code === "P2024") {
+    if (msg.includes("pool timeout") || errObj.code === "P2024") {
       return NextResponse.json(
         {
           error: "Database connection timed out. Please try again in a moment.",
@@ -82,7 +122,7 @@ export async function POST(req: Request) {
       );
     }
     return NextResponse.json(
-      { error: "Internal server error while sending OTP." },
+      { error: "Unable to send verification code. Please try again." },
       { status: 500 },
     );
   }
