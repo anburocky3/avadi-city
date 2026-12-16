@@ -32,7 +32,11 @@ import {
   EmptyState,
 } from "@/components/shared-components";
 import { useTranslations } from "next-intl";
-import { timeAgo } from "@/utils/helper";
+import {
+  timeAgo,
+  formatCardLocality,
+  formatCardStreetStub,
+} from "@/utils/helper";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import {
   DEFAULT_REVIEW_STATS,
@@ -504,10 +508,16 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                       }`}
                     />
 
-                    {/* Ward Badge (Top-Left) */}
-                    <div className="absolute top-3 left-3">
-                      <span className="bg-slate-900/80 backdrop-blur-md text-white font-bold text-xs px-3 py-1 rounded-full shadow-md">
-                        Ward {wardNum}
+                    {/* Location Badge (Top-Left) */}
+                    <div className="absolute top-3 left-3 max-w-[75%]">
+                      <span
+                        title={place.address}
+                        className="inline-flex items-center gap-1 bg-slate-900/80 backdrop-blur-md text-white font-bold text-xs px-3 py-1 rounded-full shadow-md max-w-full"
+                      >
+                        <MapPin size={11} className="shrink-0 text-primary" />
+                        <span className="truncate">
+                          {formatCardLocality(place.address)}
+                        </span>
                       </span>
                     </div>
 
@@ -616,12 +626,17 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                         />
                         <span className="truncate">{place.timings}</span>
                       </p>
-                      <p className="flex items-center">
+                      <p
+                        title={place.address}
+                        className="flex items-start gap-1.5 text-slate-600 dark:text-slate-300 font-semibold leading-snug"
+                      >
                         <MapPin
                           size={13}
-                          className="mr-1.5 text-teal-600 dark:text-teal-400 shrink-0"
+                          className="mt-0.5 text-teal-600 dark:text-teal-400 shrink-0"
                         />
-                        <span className="truncate">{place.address}</span>
+                        <span className="line-clamp-1">
+                          {formatCardStreetStub(place.address)}
+                        </span>
                       </p>
                     </div>
 
@@ -743,9 +758,15 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
                 <Clock size={12} className="mr-1 text-teal-600" />
                 {selectedPlace.timings}
               </span>
-              {selectedPlace.ward && (
-                <span className="text-[11px] bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md font-bold text-slate-700 dark:text-slate-300">
-                  Ward {selectedPlace.ward}
+              {selectedPlace.address && (
+                <span
+                  title={selectedPlace.address}
+                  className="inline-flex items-center gap-1 text-[11px] bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md font-bold text-slate-700 dark:text-slate-300 max-w-[220px]"
+                >
+                  <MapPin size={11} className="shrink-0 text-primary" />
+                  <span className="truncate">
+                    {formatCardLocality(selectedPlace.address)}
+                  </span>
                 </span>
               )}
               {currentPlaceStats && currentPlaceStats.reviewCount > 0 ? (

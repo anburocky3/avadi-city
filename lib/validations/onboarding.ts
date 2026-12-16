@@ -1,4 +1,5 @@
 import * as zod from "zod";
+import { isWithinAvadiBounds } from "@/lib/coordinates";
 
 export const stepPersonalSchema = zod.object({
   name: zod
@@ -39,11 +40,36 @@ export const stepOtpSchema = zod.object({
 });
 
 export const stepWardSchema = zod.object({
-  wardNumber: zod.number().min(1, { message: "Please select your Ward" }),
+  wardNumber: zod
+    .number()
+    .int()
+    .min(1, { message: "Could not resolve a valid Avadi ward (1-48)" })
+    .max(48, { message: "Could not resolve a valid Avadi ward (1-48)" }),
   streetName: zod
     .string()
-    .min(3, { message: "Street name must be at least 3 characters" })
-    .max(100, { message: "Street name is too long" }),
+    .trim()
+    .min(2, { message: "Street or locality name is required" })
+    .max(191, { message: "Street name is too long" }),
+  address: zod
+    .string()
+    .trim()
+    .min(3, { message: "Selected location address is required" })
+    .max(500, { message: "Selected address is too long" }),
+  latitude: zod
+    .number()
+    .refine(
+      (lat) => Number.isFinite(lat) && lat >= -90 && lat <= 90,
+      { message: "Latitude must be between -90 and 90" },
+    ),
+  longitude: zod
+    .number()
+    .refine(
+      (lng) => Number.isFinite(lng) && lng >= -180 && lng <= 180,
+      { message: "Longitude must be between -180 and 180" },
+    ),
+}).refine((val) => isWithinAvadiBounds(val.latitude, val.longitude), {
+  message: "Selected coordinates must be within Avadi Corporation limits",
+  path: ["latitude"],
 });
 
 // Master schema combining all screens + notification preference for the final database save

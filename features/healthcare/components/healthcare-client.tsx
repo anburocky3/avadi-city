@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { useQuery } from "@tanstack/react-query";
 import {
   HeartPulse,
   Activity,
@@ -22,7 +23,10 @@ import {
   LucideIcon,
   X,
   Plus,
-  CheckCircle2,
+  Crosshair,
+  Loader2,
+  RefreshCw,
+  AlertCircle,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -31,16 +35,28 @@ import {
   Badge,
   Modal,
   EmptyState,
+  SkeletonLoader,
 } from "@/components/shared-components";
 import {
   checkFacilityOpenStatus,
-  calculateDistanceKm,
   formatDistance,
   getDirectionsUrl,
-  WARD_COORDINATES,
+  hasValidCoordinates,
+  matchesHealthcareCategory,
+  matchesHealthcareSearch,
+  selectNearestEmergencyByCategory,
+  sortFacilitiesByDistance,
   FacilityOpenStatus,
 } from "@/lib/healthcare-discovery";
-import { useWard } from "@/features/ward";
+import { authService } from "@/features/auth/services/auth.service";
+import {
+  ALL_AVADI_STREETS,
+  AVADI_WARD_COORDINATES,
+  getAvadiStreetCoordinates,
+  StreetItem,
+} from "@/lib/wards";
+import { WARD_MAP, wards } from "@/data/wards";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import type { HealthcareFacility } from "@/features/healthcare/types";
 
 export interface FilterCategory {
@@ -76,8 +92,7 @@ interface PublicFacilityCardProps {
   onClick: () => void;
   openStatus: FacilityOpenStatus;
   distStr: string | null;
-  lat: number;
-  lng: number;
+  directionsUrl: string;
   t: (key: any) => string;
 }
 
@@ -86,8 +101,7 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
   onClick,
   openStatus,
   distStr,
-  lat,
-  lng,
+  directionsUrl,
   t,
 }) => {
   return (
@@ -110,15 +124,21 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
         />
 
         {/* Top Badges (No Verified Badge) */}
-        <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap">
+        <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap max-w-[75%]">
           {facility.is24x7 && (
-            <span className="bg-rose-600 text-white text-[10px] font-black uppercase px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1">
+            <span className="bg-rose-600 text-white text-[10px] font-black uppercase px-2.5 py-1 rounded-lg shadow-md flex items-center gap-1 shrink-0">
               <ShieldAlert size={12} />
               24/7 Emergency
             </span>
           )}
-          <span className="bg-slate-900/80 backdrop-blur-md text-white font-extrabold text-[10px] px-2.5 py-1 rounded-lg shadow-md">
-            Ward {facility.ward}
+          <span
+            title={facility.address}
+            className="inline-flex items-center gap-1 bg-slate-900/80 backdrop-blur-md text-white font-extrabold text-[10px] px-2.5 py-1 rounded-lg shadow-md max-w-full"
+          >
+            <MapPin size={10} className="shrink-0 text-rose-400" />
+            <span className="truncate">
+              {formatCardLocality(facility.address)}
+            </span>
           </span>
         </div>
 
@@ -218,12 +238,19 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
               )}
           </div>
 
-          {/* Time & Distance Row */}
+          {/* Time, Phone & Distance Row */}
           <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 pt-1 flex-wrap">
             <span className="flex items-center gap-1 font-medium">
               <Clock size={12} className="text-slate-400 shrink-0" />
               <span>{openStatus.displayTimings}</span>
             </span>
+
+            {facility.phone && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <Phone size={11} className="text-emerald-500 shrink-0" />
+                <span>{facility.phone}</span>
+              </span>
+            )}
 
             {distStr && (
               <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700">
@@ -234,14 +261,19 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
           </div>
         </div>
 
-        {/* Bottom Action Footer */}
-        <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 gap-2">
-          <span className="text-xs font-medium text-slate-400 dark:text-slate-500 truncate flex-1 min-w-0 flex items-center">
-            <MapPin size={12} className="mr-1 shrink-0" />
-            <span className="truncate">{facility.address}</span>
-          </span>
+        {/* Street Stub & Action Footer */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+          <p
+            title={facility.address}
+            className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-start gap-1.5 leading-snug"
+          >
+            <MapPin size={13} className="text-rose-500 shrink-0 mt-0.5" />
+            <span className="line-clamp-2">
+              {formatCardStreetStub(facility.address)}
+            </span>
+          </p>
 
-          <div className="flex items-center space-x-2 shrink-0">
+          <div className="flex items-center justify-end gap-2">
             {/* Green Call Button */}
             {facility.phone && (
               <a
@@ -256,7 +288,7 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
 
             {/* Directions Button */}
             <a
-              href={getDirectionsUrl(lat, lng, facility.name)}
+              href={directionsUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
@@ -272,108 +304,249 @@ const PublicFacilityCard: React.FC<PublicFacilityCardProps> = ({
   );
 };
 
+type LocationStatus =
+  | "loading"
+  | "granted"
+  | "saved"
+  | "denied"
+  | "unavailable"
+  | "manual";
+
+type HealthcareFacilityWithDistance = HealthcareFacility & {
+  distanceKm: number | null;
+};
+
 export const HealthcareClient: React.FC<HealthcareClientProps> = ({
   initialFacilities,
   hasError = false,
 }) => {
   const router = useRouter();
   const t = useTranslations("healthcare");
-  const { activeWard } = useWard();
+
+  const { data: authUser } = useQuery({
+    queryKey: ["authUser"],
+    queryFn: authService.getMe,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [openNowOnly, setOpenNowOnly] = useState<boolean>(false);
   const [selectedFacility, setSelectedFacility] =
-    useState<HealthcareFacility | null>(null);
+    useState<HealthcareFacilityWithDistance | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  // User location: defaults to active ward coordinates, enhanced via browser geolocation if granted
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number }>(
-    () => {
-      return (
-        WARD_COORDINATES[activeWard?.id || 14] || { lat: 13.1169, lng: 80.0972 }
-      );
+  // User location state (no hardcoded fallback coordinates)
+  const [locationStatus, setLocationStatus] =
+    useState<LocationStatus>("loading");
+  const [userCoords, setUserCoords] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
+  const [locationLabel, setLocationLabel] = useState<string>("");
+  const [locationMessage, setLocationMessage] = useState<string>("");
+  const [showManualSelector, setShowManualSelector] = useState<boolean>(false);
+  const [manualStreetQuery, setManualStreetQuery] = useState<string>("");
+  const [selectedManualWardId, setSelectedManualWardId] = useState<string>("");
+  const locationRequestIdRef = useRef<number>(0);
+
+  const applySavedOrPromptFallback = useCallback(
+    (fallbackStatus: "denied" | "unavailable", message: string) => {
+      if (
+        authUser &&
+        hasValidCoordinates(authUser.latitude, authUser.longitude)
+      ) {
+        const savedLabel = formatCardLocality(
+          authUser.address,
+          authUser.streetName,
+        );
+        setUserCoords({
+          lat: authUser.latitude as number,
+          lng: authUser.longitude as number,
+        });
+        setLocationStatus("saved");
+        setLocationLabel(savedLabel);
+        setLocationMessage(
+          `GPS location ${fallbackStatus === "denied" ? "permission denied" : "unavailable"}. Showing distances from your saved residential location (${savedLabel}).`,
+        );
+        setShowManualSelector(false);
+        return;
+      }
+
+      setUserCoords(null);
+      setLocationLabel("");
+      setLocationStatus(fallbackStatus);
+      setLocationMessage(message);
+      setShowManualSelector(true);
     },
+    [authUser],
   );
 
-  useEffect(() => {
-    // Sync with active ward if user changes ward
-    const wardCoord = WARD_COORDINATES[activeWard?.id || 14];
-    if (wardCoord) {
-      setUserCoords(wardCoord);
-    }
+  const detectCurrentLocation = useCallback(
+    async (forcePrompt = false) => {
+      const requestId = ++locationRequestIdRef.current;
 
-    // Try browser geolocation
-    if (typeof window !== "undefined" && "geolocation" in navigator) {
+      if (typeof window === "undefined" || !("geolocation" in navigator)) {
+        Promise.resolve().then(() => {
+          if (requestId !== locationRequestIdRef.current) return;
+          applySavedOrPromptFallback(
+            "unavailable",
+            "Geolocation is not supported by your browser. Select your Avadi street or ward below to calculate distances.",
+          );
+        });
+        return;
+      }
+
+      // Avoid repeated permission checks when permission was already denied on initial load
+      if (!forcePrompt && navigator.permissions?.query) {
+        try {
+          const permStatus = await navigator.permissions.query({
+            name: "geolocation",
+          });
+          if (requestId !== locationRequestIdRef.current) return;
+          if (permStatus.state === "denied") {
+            applySavedOrPromptFallback(
+              "denied",
+              "Location permission was denied. Select your Avadi street or ward below to find nearby facilities.",
+            );
+            return;
+          }
+        } catch {
+          // Permissions API unavailable; fall through to standard getCurrentPosition
+        }
+      }
+
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (requestId !== locationRequestIdRef.current) return;
           setUserCoords({
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
           });
+          setLocationStatus("granted");
+          setLocationLabel("Your current location");
+          setLocationMessage("");
+          setShowManualSelector(false);
         },
-        () => {
-          // If denied, fallback remains activeWard coordinates
+        (error) => {
+          if (requestId !== locationRequestIdRef.current) return;
+          if (error.code === error.PERMISSION_DENIED) {
+            applySavedOrPromptFallback(
+              "denied",
+              "Location permission was denied. Select your Avadi street or ward below to find nearby facilities.",
+            );
+          } else {
+            applySavedOrPromptFallback(
+              "unavailable",
+              "Unable to detect your current location automatically. Select your Avadi street or ward below or try refreshing.",
+            );
+          }
         },
-        { enableHighAccuracy: false, timeout: 5000, maximumAge: 60000 },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+      );
+    },
+    [applySavedOrPromptFallback],
+  );
+
+  const handleRefreshLocation = useCallback(() => {
+    setLocationStatus("loading");
+    setLocationMessage("");
+    void detectCurrentLocation(true);
+  }, [detectCurrentLocation]);
+
+  useEffect(() => {
+    void detectCurrentLocation(false);
+    // Intentionally run once on mount so repeated permission requests are not triggered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // If GPS failed before authUser loaded and saved coordinates exist, automatically apply them.
+  useEffect(() => {
+    if (
+      (locationStatus === "denied" || locationStatus === "unavailable") &&
+      !userCoords &&
+      authUser &&
+      hasValidCoordinates(authUser.latitude, authUser.longitude)
+    ) {
+      applySavedOrPromptFallback(
+        locationStatus,
+        "Showing distances from your saved residential location.",
       );
     }
-  }, [activeWard?.id]);
+  }, [locationStatus, userCoords, authUser, applySavedOrPromptFallback]);
+
+  const manualStreetResults = useMemo(() => {
+    const q = manualStreetQuery.trim().toLowerCase();
+    if (!q) return [];
+    return ALL_AVADI_STREETS.filter((item) =>
+      item.streetName.toLowerCase().includes(q),
+    ).slice(0, 12);
+  }, [manualStreetQuery]);
+
+  const handleSelectManualStreet = useCallback((street: StreetItem) => {
+    locationRequestIdRef.current += 1;
+    const coords = getAvadiStreetCoordinates(street);
+    setUserCoords(coords);
+    setLocationStatus("manual");
+    setLocationLabel(`${street.streetName} (Ward ${street.wardNo})`);
+    setLocationMessage("");
+    setManualStreetQuery(street.streetName);
+    setSelectedManualWardId(String(street.wardNo));
+    setShowManualSelector(false);
+  }, []);
+
+  const handleSelectManualWard = useCallback((wardIdStr: string) => {
+    if (!wardIdStr) return;
+    const wardId = Number(wardIdStr);
+    const coords = AVADI_WARD_COORDINATES[wardId];
+    if (!coords) return;
+
+    locationRequestIdRef.current += 1;
+    const wardInfo = wards.find((w) => w.id === wardId);
+    setUserCoords(coords);
+    setLocationStatus("manual");
+    setLocationLabel(
+      wardInfo ? `Ward ${wardId} – ${wardInfo.name}` : `Ward ${wardId}`,
+    );
+    setLocationMessage("");
+    setSelectedManualWardId(wardIdStr);
+    setManualStreetQuery("");
+    setShowManualSelector(false);
+  }, []);
 
   // Open details modal
   const handleOpenFacilityDetail = useCallback(
-    (facility: HealthcareFacility) => {
+    (facility: HealthcareFacilityWithDistance) => {
       setSelectedFacility(facility);
     },
     [],
   );
 
-  // Helper to calculate distance in km for a facility
-  const getFacilityDistance = useCallback(
-    (facility: HealthcareFacility): number | null => {
-      const lat = facility.latitude ?? WARD_COORDINATES[facility.ward]?.lat;
-      const lng = facility.longitude ?? WARD_COORDINATES[facility.ward]?.lng;
-      if (lat && lng && userCoords) {
-        return calculateDistanceKm(userCoords.lat, userCoords.lng, lat, lng);
-      }
-      return null;
-    },
-    [userCoords],
+  // Smooth category transition without resetting location
+  const handleSelectCategory = useCallback((categoryId: string) => {
+    setSelectedCategory(categoryId);
+    setIsLoading(true);
+    setTimeout(() => {
+      setIsLoading(false);
+    }, 180);
+  }, []);
+
+  // Emergency Facilities: 1 nearest facility per category (Hospital, Pharmacy, Clinic, Pet Hospital)
+  const emergencyCategorySlots = useMemo(
+    () => selectNearestEmergencyByCategory(initialFacilities, userCoords),
+    [initialFacilities, userCoords],
   );
 
-  // Helper to get exact coordinates for facility directions
-  const getFacilityCoords = (
-    facility: HealthcareFacility,
-  ): { lat: number; lng: number } => {
-    const lat =
-      facility.latitude ?? WARD_COORDINATES[facility.ward]?.lat ?? 13.1169;
-    const lng =
-      facility.longitude ?? WARD_COORDINATES[facility.ward]?.lng ?? 80.0972;
-    return { lat, lng };
-  };
-
-  // Emergency Facilities (Approved with emergency care)
-  const emergencyFacilities = useMemo(() => {
-    return initialFacilities
-      .filter(
-        (f) =>
-          (f.status === "APPROVED" || f.isVerified) &&
-          (f.hasEmergencyUnit || f.is24x7),
-      )
-      .sort((a, b) => {
-        const distA = getFacilityDistance(a) ?? 999;
-        const distB = getFacilityDistance(b) ?? 999;
-        return distA - distB;
-      });
-  }, [initialFacilities, getFacilityDistance]);
-
-  // Filter and sort healthcare spots (active ward facilities prioritized at top)
-  const filteredFacilities = useMemo(() => {
+  // Filter and sort healthcare facilities strictly by nearest distance when userCoords is available
+  const filteredFacilities = useMemo<HealthcareFacilityWithDistance[]>(() => {
     let list = [...initialFacilities];
 
-    if (selectedCategory === "24x7 Emergency") {
-      list = list.filter((f) => f.is24x7 || f.hasEmergencyUnit);
-    } else if (selectedCategory !== "All") {
-      list = list.filter((f) => f.category === selectedCategory);
+    if (selectedCategory !== "All") {
+      list = list.filter((f) =>
+        matchesHealthcareCategory(f, selectedCategory),
+      );
     }
 
     // Open Now filter
@@ -381,41 +554,47 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
       list = list.filter((f) => checkFacilityOpenStatus(f).isOpen);
     }
 
-    // Search query filter
+    // Search query filter (matches name, location, address, ward, specialty, services)
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(
-        (f) =>
-          f.name.toLowerCase().includes(q) ||
-          f.specialty.toLowerCase().includes(q) ||
-          f.description.toLowerCase().includes(q) ||
-          f.address.toLowerCase().includes(q) ||
-          (f.services && f.services.some((s) => s.toLowerCase().includes(q))),
+      list = list.filter((f) =>
+        matchesHealthcareSearch(f, searchQuery, WARD_MAP[f.ward]),
       );
     }
 
-    // Sort: active ward items first, then closest distance
-    return list.sort((a, b) => {
-      const aInWard = a.ward === activeWard.id;
-      const bInWard = b.ward === activeWard.id;
-      if (aInWard && !bInWard) return -1;
-      if (!aInWard && bInWard) return 1;
-
-      const distA = getFacilityDistance(a);
-      const distB = getFacilityDistance(b);
-      if (distA !== null && distB !== null) {
-        return distA - distB;
-      }
-      return 0;
-    });
+    return sortFacilitiesByDistance(list, userCoords);
   }, [
     selectedCategory,
     searchQuery,
     openNowOnly,
-    activeWard.id,
     initialFacilities,
-    getFacilityDistance,
+    userCoords,
   ]);
+
+  const { facilitiesWithCoords, facilitiesWithoutCoords } = useMemo(() => {
+    if (!userCoords) {
+      return {
+        facilitiesWithCoords: filteredFacilities,
+        facilitiesWithoutCoords: [] as HealthcareFacilityWithDistance[],
+      };
+    }
+
+    const withCoords: HealthcareFacilityWithDistance[] = [];
+    const withoutCoords: HealthcareFacilityWithDistance[] = [];
+    for (const facility of filteredFacilities) {
+      if (
+        facility.distanceKm !== null &&
+        hasValidCoordinates(facility.latitude, facility.longitude)
+      ) {
+        withCoords.push(facility);
+      } else {
+        withoutCoords.push(facility);
+      }
+    }
+    return {
+      facilitiesWithCoords: withCoords,
+      facilitiesWithoutCoords: withoutCoords,
+    };
+  }, [filteredFacilities, userCoords]);
 
   return (
     <div className="p-4 md:p-6 max-w-4xl mx-auto md:max-w-full space-y-6 pb-28 sm:pb-32">
@@ -444,10 +623,13 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
         </Link>
       </div>
 
-      {/* Search Input & Open Now Filter */}
-      <div className="space-y-2 pt-1">
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+      {/* ============================================================ */}
+      {/* 1. SEARCH BAR & 2. HORIZONTAL SCROLLABLE FILTER CHIPS        */}
+      {/* ============================================================ */}
+      <div className="space-y-3">
+        {/* Full-width rounded search bar */}
+        <div className="relative w-full">
+          <span className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400 dark:text-slate-400">
             <Search size={18} />
           </span>
           <input
@@ -457,7 +639,8 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
               setSearchQuery(e.target.value)
             }
             placeholder={t("searchPlaceholder")}
-            className="w-full pl-10 pr-10 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-transparent transition shadow-sm"
+            aria-label={t("searchPlaceholder")}
+            className="w-full pl-11 pr-10 py-3.5 rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0d1526] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-transparent transition shadow-sm"
           />
           {searchQuery && (
             <button
@@ -471,26 +654,28 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
           )}
         </div>
 
-        {/* Category Filter Chips & Open Now Filter */}
-        <div className="overflow-x-auto -mx-4 px-4 pb-1 scrollbar-none flex items-center space-x-2">
-          {/* Open Now Quick Filter */}
+        {/* Horizontal scrollable filter bar (9 chips in exact order) */}
+        <div className="overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 flex items-center gap-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+          {/* 1. Open Now */}
           <button
             type="button"
             onClick={() => setOpenNowOnly((prev) => !prev)}
-            className={`px-3.5 py-2 rounded-2xl text-xs font-black whitespace-nowrap border transition duration-200 cursor-pointer flex items-center space-x-1.5 shrink-0 ${
+            aria-pressed={openNowOnly}
+            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap border transition duration-200 cursor-pointer flex items-center gap-2 shrink-0 ${
               openNowOnly
-                ? "bg-emerald-600 border-emerald-600 text-white shadow-md scale-[1.02]"
-                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                ? "bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-950/25"
+                : "bg-white dark:bg-[#111928] border-slate-200 dark:border-slate-800/90 text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80"
             }`}
           >
             <span
-              className={`w-2 h-2 rounded-full ${
-                openNowOnly ? "bg-white" : "bg-emerald-500 animate-pulse"
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                openNowOnly ? "bg-white" : "bg-emerald-500"
               }`}
             />
             <span>Open Now</span>
           </button>
 
+          {/* 2-9. Category Chips */}
           {CATEGORIES.map((cat) => {
             const Icon = cat.icon;
             const isSelected = selectedCategory === cat.id;
@@ -499,20 +684,284 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
             return (
               <button
                 key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3.5 py-2 rounded-2xl text-xs font-black whitespace-nowrap border transition duration-200 cursor-pointer flex items-center space-x-1.5 shrink-0 ${
+                type="button"
+                onClick={() => handleSelectCategory(cat.id)}
+                aria-pressed={isSelected}
+                className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap border transition duration-200 cursor-pointer flex items-center gap-1.5 shrink-0 ${
                   isSelected
-                    ? "bg-rose-600 border-rose-600 text-white shadow-md scale-[1.02]"
-                    : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    ? "bg-[#f4004d] dark:bg-[#f4004d] border-[#f4004d] text-white shadow-md shadow-rose-950/30"
+                    : "bg-white dark:bg-[#111928] border-slate-200 dark:border-slate-800/90 text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80"
                 }`}
               >
-                <Icon size={14} />
+                <Icon size={14} className="shrink-0" />
                 <span>{label}</span>
               </button>
             );
           })}
         </div>
       </div>
+
+      {/* ============================================================ */}
+      {/* 3. LOCATION STATUS, MANUAL AREA FALLBACK & MATCHING COUNT    */}
+      {/* ============================================================ */}
+      <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            {locationStatus === "loading" ? (
+              <Loader2
+                size={16}
+                className="text-rose-500 animate-spin shrink-0 mt-0.5 sm:mt-0"
+              />
+            ) : locationStatus === "granted" ? (
+              <Crosshair
+                size={16}
+                className="text-emerald-500 shrink-0 mt-0.5 sm:mt-0"
+              />
+            ) : locationStatus === "manual" || locationStatus === "saved" ? (
+              <MapPin
+                size={16}
+                className="text-primary shrink-0 mt-0.5 sm:mt-0"
+              />
+            ) : (
+              <AlertCircle
+                size={16}
+                className="text-amber-500 shrink-0 mt-0.5 sm:mt-0"
+              />
+            )}
+
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                {locationStatus === "loading" &&
+                  "Detecting your current location..."}
+                {locationStatus === "granted" &&
+                  "Sorted by nearest distance from your current location"}
+                {locationStatus === "saved" &&
+                  `Sorted by nearest distance from your saved residential location (${locationLabel})`}
+                {locationStatus === "manual" &&
+                  `Sorted by nearest distance from ${locationLabel}`}
+                {locationStatus === "denied" && "Location permission denied"}
+                {locationStatus === "unavailable" &&
+                  "Current location unavailable"}
+              </p>
+              {locationMessage && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-relaxed">
+                  {locationMessage}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={handleRefreshLocation}
+              disabled={locationStatus === "loading"}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                size={12}
+                className={locationStatus === "loading" ? "animate-spin" : ""}
+              />
+              <span>
+                {locationStatus === "granted"
+                  ? "Refresh Location"
+                  : "Use Current Location"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowManualSelector((prev) => !prev)}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer"
+            >
+              {showManualSelector ? "Hide Area Picker" : "Select Street / Ward"}
+            </button>
+          </div>
+        </div>
+
+        {showManualSelector && (
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3 animate-in fade-in">
+            <div className="relative space-y-1">
+              <label
+                htmlFor="healthcare-manual-street"
+                className="block text-[11px] font-bold text-slate-600 dark:text-slate-300"
+              >
+                Search Avadi Street / Locality
+              </label>
+              <div className="relative">
+                <input
+                  id="healthcare-manual-street"
+                  type="text"
+                  value={manualStreetQuery}
+                  onChange={(e) => setManualStreetQuery(e.target.value)}
+                  placeholder="Type street or area (e.g. CTH Road, Pattabiram)..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  autoComplete="off"
+                />
+                {manualStreetQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setManualStreetQuery("")}
+                    aria-label="Clear street search"
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              {manualStreetResults.length > 0 && (
+                <ul className="mt-1 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-950 max-h-44 overflow-y-auto shadow-lg">
+                  {manualStreetResults.map((street) => (
+                    <li key={street.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectManualStreet(street)}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition flex items-center justify-between gap-2 text-xs cursor-pointer"
+                      >
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {street.streetName}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                          Ward {street.wardNo}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="healthcare-manual-ward"
+                className="block text-[11px] font-bold text-slate-600 dark:text-slate-300"
+              >
+                Or Select Avadi Ward
+              </label>
+              <select
+                id="healthcare-manual-ward"
+                value={selectedManualWardId}
+                onChange={(e) => handleSelectManualWard(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-medium focus:outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer"
+              >
+                <option value="">Choose an Avadi ward...</option>
+                {wards.map((w) => (
+                  <option key={w.id} value={String(w.id)}>
+                    Ward {w.id} – {w.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ============================================================ */}
+      {/* EMERGENCY FACILITIES SECTION (Nearest 1 per category)        */}
+      {/* ============================================================ */}
+      {selectedCategory === "All" &&
+        !searchQuery.trim() &&
+        !openNowOnly && (
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xl">🚨</span>
+                <div>
+                  <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-none flex items-center gap-2 flex-wrap">
+                    <span>Emergency Facilities</span>
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-900">
+                      Nearest 4 Categories
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium">
+                    Nearest hospital, pharmacy, clinic, and pet hospital based
+                    on your location.
+                  </p>
+                </div>
+              </div>
+
+              {userCoords && (
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 w-fit shrink-0">
+                  {locationStatus === "granted"
+                    ? "Based on current GPS location"
+                    : locationStatus === "saved"
+                      ? `Based on saved location (${locationLabel})`
+                      : `Based on ${locationLabel}`}
+                </span>
+              )}
+            </div>
+
+            {locationStatus === "loading" && !userCoords ? (
+              <SkeletonLoader type="card" count={4} />
+            ) : !userCoords ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Allow location access or select your Avadi street/ward above to
+                  view the nearest hospital, pharmacy, clinic, and pet hospital.
+                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRefreshLocation}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    Use Current Location
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowManualSelector(true)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+                  >
+                    Select Street / Ward
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 w-full">
+                {emergencyCategorySlots.map((slot) => {
+                  if (!slot.facility) {
+                    return (
+                      <Card
+                        key={`emergency-empty-${slot.key}`}
+                        className="rounded-3xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-center items-center text-center min-h-[180px] space-y-2"
+                      >
+                        <span className="text-[11px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                          {slot.categoryLabel}
+                        </span>
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          {slot.emptyMessage}
+                        </p>
+                      </Card>
+                    );
+                  }
+
+                  const facility = slot.facility;
+                  const openStatus = checkFacilityOpenStatus(facility);
+                  const distStr = formatDistance(facility.distanceKm);
+                  const directionsUrl = getDirectionsUrl(
+                    facility.latitude,
+                    facility.longitude,
+                    facility.name,
+                    facility.address,
+                  );
+
+                  return (
+                    <PublicFacilityCard
+                      key={`emergency-${slot.key}-${facility.id}`}
+                      facility={facility}
+                      onClick={() => handleOpenFacilityDetail(facility)}
+                      openStatus={openStatus}
+                      distStr={distStr}
+                      directionsUrl={directionsUrl}
+                      t={t}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Main Facilities Vertical List */}
       <div className="space-y-3 pt-1">
@@ -566,27 +1015,70 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full"
+              className="space-y-6"
             >
-              {filteredFacilities.map((facility) => {
-                const openStatus = checkFacilityOpenStatus(facility);
-                const dist = getFacilityDistance(facility);
-                const distStr = formatDistance(dist);
-                const { lat, lng } = getFacilityCoords(facility);
+              {facilitiesWithCoords.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
+                  {facilitiesWithCoords.map((facility) => {
+                    const openStatus = checkFacilityOpenStatus(facility);
+                    const distStr = formatDistance(facility.distanceKm);
+                    const directionsUrl = getDirectionsUrl(
+                      facility.latitude,
+                      facility.longitude,
+                      facility.name,
+                      facility.address,
+                    );
 
-                return (
-                  <PublicFacilityCard
-                    key={facility.id}
-                    facility={facility}
-                    onClick={() => handleOpenFacilityDetail(facility)}
-                    openStatus={openStatus}
-                    distStr={distStr}
-                    lat={lat}
-                    lng={lng}
-                    t={t}
-                  />
-                );
-              })}
+                    return (
+                      <PublicFacilityCard
+                        key={facility.id}
+                        facility={facility}
+                        onClick={() => handleOpenFacilityDetail(facility)}
+                        openStatus={openStatus}
+                        distStr={distStr}
+                        directionsUrl={directionsUrl}
+                        t={t}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {facilitiesWithoutCoords.length > 0 && (
+                <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Other Listed Facilities ({facilitiesWithoutCoords.length})
+                    </h3>
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      Distance unavailable (location coordinates not provided)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
+                    {facilitiesWithoutCoords.map((facility) => {
+                      const openStatus = checkFacilityOpenStatus(facility);
+                      const directionsUrl = getDirectionsUrl(
+                        facility.latitude,
+                        facility.longitude,
+                        facility.name,
+                        facility.address,
+                      );
+
+                      return (
+                        <PublicFacilityCard
+                          key={facility.id}
+                          facility={facility}
+                          onClick={() => handleOpenFacilityDetail(facility)}
+                          openStatus={openStatus}
+                          distStr={null}
+                          directionsUrl={directionsUrl}
+                          t={t}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </motion.div>
           ) : (
             <motion.div
@@ -610,60 +1102,17 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* ============================================================ */}
-      {/* EMERGENCY FACILITIES SECTION (Reusing PublicFacilityCard)    */}
-      {/* ============================================================ */}
-      {emergencyFacilities.length > 0 && selectedCategory === "All" && (
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xl">🚨</span>
-              <div>
-                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-none flex items-center gap-2">
-                  <span>Emergency Facilities</span>
-                  <span className="text-[10px] font-black uppercase tracking-wider bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-900">
-                    Avadi 24/7
-                  </span>
-                </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium">
-                  Healthcare centres with round-the-clock emergency, casualty or
-                  ICU care.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
-            {emergencyFacilities.slice(0, 3).map((facility) => {
-              const openStatus = checkFacilityOpenStatus(facility);
-              const dist = getFacilityDistance(facility);
-              const distStr = formatDistance(dist);
-              const { lat, lng } = getFacilityCoords(facility);
-
-              return (
-                <PublicFacilityCard
-                  key={`emergency-${facility.id}`}
-                  facility={facility}
-                  onClick={() => handleOpenFacilityDetail(facility)}
-                  openStatus={openStatus}
-                  distStr={distStr}
-                  lat={lat}
-                  lng={lng}
-                  t={t}
-                />
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* FACILITY DETAIL MODAL */}
       {selectedFacility &&
         (() => {
           const modalOpenStatus = checkFacilityOpenStatus(selectedFacility);
-          const modalDist = getFacilityDistance(selectedFacility);
-          const modalDistStr = formatDistance(modalDist);
-          const { lat: mLat, lng: mLng } = getFacilityCoords(selectedFacility);
+          const modalDistStr = formatDistance(selectedFacility.distanceKm);
+          const modalDirectionsUrl = getDirectionsUrl(
+            selectedFacility.latitude,
+            selectedFacility.longitude,
+            selectedFacility.name,
+            selectedFacility.address,
+          );
 
           return (
             <Modal
@@ -739,7 +1188,7 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
                           {selectedFacility.address}
                         </p>
                         <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
-                          Ward {selectedFacility.ward} · Avadi Corporation
+                          {formatCardLocality(selectedFacility.address)} · Avadi Corporation
                         </p>
                       </div>
                     </div>
@@ -823,7 +1272,7 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
                   )}
 
                   <a
-                    href={getDirectionsUrl(mLat, mLng, selectedFacility.name)}
+                    href={modalDirectionsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={`py-3 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white rounded-xl font-bold transition text-xs flex items-center justify-center space-x-1.5 shadow-sm active:scale-98 ${

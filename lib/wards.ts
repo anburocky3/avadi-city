@@ -1,6 +1,6 @@
 // src/lib/wards.ts
 import wardData from "@/data/avadi-wards.json";
-import { WARD_MAP } from "@/data/wards";
+import { WARD_MAP, wards as AVADI_WARDS } from "@/data/wards";
 
 export interface StreetItem {
   id: string;
@@ -619,6 +619,419 @@ export function detectAvadiWard(
       ? { boundaryCandidates: [...boundaryAllowedSet] }
       : {}),
   };
+}
+
+export type StrictWardMatchStatus =
+  | "MATCHED"
+  | "OUT_OF_AVADI"
+  | "WARD_NOT_FOUND";
+
+export interface StrictWardResolution {
+  wardNo: number | null;
+  matchedReason: string | null;
+  status: StrictWardMatchStatus;
+}
+
+export interface StrictReverseGeocodeResult {
+  lat: number;
+  lng: number;
+  streetName: string;
+  address: string;
+  wardNo: number | null;
+  matchedReason: string | null;
+  status: StrictWardMatchStatus;
+}
+
+export interface ForwardGeocodeCandidate {
+  id: string;
+  displayName: string;
+  streetName: string;
+  address: string;
+  lat: number;
+  lng: number;
+  wardNo: number | null;
+  matchedReason: string | null;
+  status: StrictWardMatchStatus;
+}
+
+export function isInsideAvadiBounds(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= 13.01 &&
+    lat <= 13.22 &&
+    lng >= 79.99 &&
+    lng <= 80.2
+  );
+}
+
+const GENERIC_WARD_MATCH_WORDS = new Set([
+  "road",
+  "street",
+  "nagar",
+  "main",
+  "layout",
+  "avenue",
+  "colony",
+  "phase",
+  "extension",
+  "cross",
+  "salai",
+  "lane",
+  "avadi",
+  "chennai",
+  "tamil",
+  "nadu",
+  "india",
+  "west",
+  "east",
+  "north",
+  "south",
+  "central",
+  "sector",
+  "block",
+  "plot",
+  "door",
+  "flat",
+  "gate",
+  "near",
+  "unnamed",
+  "trail",
+  "ward",
+  "zone",
+  "park",
+  "lake",
+  "stop",
+  "station",
+  "junction",
+  "circle",
+  "city",
+  "town",
+  "village",
+]);
+
+function normalizeStreetToken(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\./g, "")
+    .replace(/\b(?:road|street|st|rd|salai|lane|nagar)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Strictly derives an Avadi ward number from street/address details and coordinates
+ * without inventing or defaulting to a fallback ward when no match exists.
+ */
+export function resolveAvadiWardStrict({
+  road,
+  suburb,
+  neighbourhood,
+  displayName,
+  streetName,
+  lat,
+  lng,
+}: {
+  road?: string;
+  suburb?: string;
+  neighbourhood?: string;
+  displayName?: string;
+  streetName?: string;
+  lat?: number;
+  lng?: number;
+}): StrictWardResolution {
+  if (lat !== undefined && lng !== undefined && !isInsideAvadiBounds(lat, lng)) {
+    return { wardNo: null, matchedReason: null, status: "OUT_OF_AVADI" };
+  }
+
+  const combined =
+    `${streetName || ""} ${road || ""} ${suburb || ""} ${neighbourhood || ""} ${displayName || ""}`
+      .toLowerCase()
+      .trim();
+
+  // 1. Exact or normalized match on road / streetName against ALL_AVADI_STREETS (preserving area suffix like Nagar/Street)
+  const rawStreetCandidates = [road, streetName?.split(",")[0]]
+    .filter((s): s is string => typeof s === "string" && s.trim().length >= 3)
+    .map((s) => s.toLowerCase().replace(/\./g, "").replace(/\s+/g, " ").trim());
+
+  for (const candidate of rawStreetCandidates) {
+    const exactMatch = ALL_AVADI_STREETS.find((s) => {
+      const sNorm = s.streetName
+        .toLowerCase()
+        .replace(/\./g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return sNorm === candidate;
+    });
+    if (exactMatch) {
+      return {
+        wardNo: exactMatch.wardNo,
+        matchedReason: `Street match: ${exactMatch.streetName}`,
+        status: "MATCHED",
+      };
+    }
+  }
+
+  // 2. Area keyword mapping (suburb / locality / full display name)
+  for (const item of AVADI_AREA_WARD_MAPPINGS) {
+    if (item.regex.test(combined)) {
+      return {
+        wardNo: item.ward,
+        matchedReason: `Area match: ${item.name}`,
+        status: "MATCHED",
+      };
+    }
+  }
+
+  // 3. Road-only normalized street match against ALL_AVADI_STREETS
+  if (road && road.trim().length >= 4) {
+    const cleanedRoad = normalizeStreetToken(road);
+    if (cleanedRoad.length >= 4) {
+      const roadMatch = ALL_AVADI_STREETS.find((s) => {
+        const sClean = normalizeStreetToken(s.streetName);
+        return (
+          sClean.length >= 4 &&
+          (sClean === cleanedRoad ||
+            sClean.includes(cleanedRoad) ||
+            cleanedRoad.includes(sClean))
+        );
+      });
+      if (roadMatch) {
+        return {
+          wardNo: roadMatch.wardNo,
+          matchedReason: `Street match: ${roadMatch.streetName}`,
+          status: "MATCHED",
+        };
+      }
+    }
+  }
+
+  // 4. Ward hints / area names from data/wards.ts
+  for (const ward of AVADI_WARDS) {
+    const tokens = [ward.name, ...(ward.hints?.split(",") || [])]
+      .map((t) => t.toLowerCase().trim())
+      .filter(
+        (t) =>
+          t.length >= 5 &&
+          !GENERIC_WARD_MATCH_WORDS.has(t) &&
+          !t.startsWith("t.m.") &&
+          t !== "main road",
+      );
+    if (tokens.some((token) => combined.includes(token))) {
+      return {
+        wardNo: ward.id,
+        matchedReason: `Locality match: ${ward.name}`,
+        status: "MATCHED",
+      };
+    }
+  }
+
+  // 5. Distinctive token match against ALL_AVADI_STREETS (whole-word alpha tokens)
+  for (const candidate of [streetName, road, suburb, neighbourhood]) {
+    if (!candidate) continue;
+    const words = candidate
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4 && !GENERIC_WARD_MATCH_WORDS.has(w));
+    for (const word of words) {
+      const wordRe = new RegExp(`\\b${word}\\b`, "i");
+      const match = ALL_AVADI_STREETS.find((s) => wordRe.test(s.streetName));
+      if (match) {
+        return {
+          wardNo: match.wardNo,
+          matchedReason: `Street keyword match: ${match.streetName}`,
+          status: "MATCHED",
+        };
+      }
+    }
+  }
+
+  // Explicitly mark out-of-Avadi if external municipality keywords appear with no Avadi match
+  const hasExternalTown = NON_AVADI_LOCALITIES.some((town) =>
+    combined.includes(town),
+  );
+  if (hasExternalTown && !combined.includes("avadi")) {
+    return { wardNo: null, matchedReason: null, status: "OUT_OF_AVADI" };
+  }
+
+  return { wardNo: null, matchedReason: null, status: "WARD_NOT_FOUND" };
+}
+
+function buildReverseAddressDetails(data: any) {
+  const addr = data?.address || {};
+  const road =
+    addr.road ||
+    addr.pedestrian ||
+    addr.footway ||
+    addr.street ||
+    addr.residential ||
+    addr.path ||
+    "";
+  const suburb =
+    addr.suburb ||
+    addr.neighbourhood ||
+    addr.subdivision ||
+    addr.city_district ||
+    addr.quarter ||
+    addr.hamlet ||
+    "";
+  const city =
+    addr.city || addr.town || addr.village || addr.municipality || "Avadi";
+  const state = addr.state || "Tamil Nadu";
+  const postcode = addr.postcode || "";
+  const displayName = data?.display_name || "";
+
+  let streetName = "";
+  if (road && suburb) {
+    streetName = road.toLowerCase().includes(suburb.toLowerCase())
+      ? road
+      : `${road}, ${suburb}`;
+  } else if (road) {
+    streetName = road;
+  } else if (suburb) {
+    streetName = suburb;
+  } else if (displayName) {
+    streetName = displayName.split(",").slice(0, 2).join(", ").trim();
+  }
+
+  const dedupedParts: string[] = [];
+  for (const part of [road, suburb, city, state, postcode]) {
+    const trimmed = String(part || "").trim();
+    if (!trimmed) continue;
+    const alreadyCovered = dedupedParts.some((existing) =>
+      existing.toLowerCase().includes(trimmed.toLowerCase()),
+    );
+    if (!alreadyCovered) dedupedParts.push(trimmed);
+  }
+
+  const address =
+    dedupedParts.join(", ") ||
+    displayName ||
+    streetName ||
+    "Avadi, Tamil Nadu";
+
+  return {
+    road,
+    suburb,
+    neighbourhood: addr.neighbourhood || "",
+    displayName,
+    streetName: streetName || suburb || city || "Avadi",
+    address,
+  };
+}
+
+/**
+ * Strict reverse-geocoding for citizen registration Step 3.
+ * Never fabricates a ward number when the location cannot be matched.
+ */
+export async function reverseGeocodeAvadiStrict(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal,
+): Promise<StrictReverseGeocodeResult> {
+  if (!isInsideAvadiBounds(lat, lng)) {
+    return {
+      lat,
+      lng,
+      streetName: "",
+      address: "",
+      wardNo: null,
+      matchedReason: null,
+      status: "OUT_OF_AVADI",
+    };
+  }
+
+  const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
+  const response = await fetch(url, {
+    headers: { "Accept-Language": "en" },
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error("Unable to contact reverse-geocoding service.");
+  }
+
+  const data = await response.json();
+  const parsed = buildReverseAddressDetails(data);
+  const wardRes = resolveAvadiWardStrict({
+    road: parsed.road,
+    suburb: parsed.suburb,
+    neighbourhood: parsed.neighbourhood,
+    displayName: parsed.displayName,
+    streetName: parsed.streetName,
+    lat,
+    lng,
+  });
+
+  return {
+    lat,
+    lng,
+    streetName: parsed.streetName,
+    address: parsed.address,
+    wardNo: wardRes.wardNo,
+    matchedReason: wardRes.matchedReason,
+    status: wardRes.status,
+  };
+}
+
+/**
+ * Forward-geocodes a street or locality query within Avadi bounds using OpenStreetMap Nominatim.
+ */
+export async function forwardGeocodeAvadi(
+  query: string,
+  signal?: AbortSignal,
+): Promise<ForwardGeocodeCandidate[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
+    trimmed,
+  )}&viewbox=79.99,13.22,80.20,13.01&bounded=1&countrycodes=in&limit=5&addressdetails=1`;
+
+  const response = await fetch(url, {
+    headers: { "Accept-Language": "en" },
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error("Unable to search map locations right now.");
+  }
+
+  const results = await response.json();
+  if (!Array.isArray(results)) return [];
+
+  const mapped: ForwardGeocodeCandidate[] = [];
+  for (const item of results) {
+    const lat = Number(item?.lat);
+    const lng = Number(item?.lon);
+    if (!isInsideAvadiBounds(lat, lng)) continue;
+
+    const parsed = buildReverseAddressDetails(item);
+    const wardRes = resolveAvadiWardStrict({
+      road: parsed.road,
+      suburb: parsed.suburb,
+      neighbourhood: parsed.neighbourhood,
+      displayName: parsed.displayName,
+      streetName: parsed.streetName,
+      lat,
+      lng,
+    });
+
+    mapped.push({
+      id: `osm-${item.place_id || `${lat.toFixed(5)}-${lng.toFixed(5)}`}`,
+      displayName: parsed.displayName || parsed.address,
+      streetName: parsed.streetName,
+      address: parsed.address,
+      lat,
+      lng,
+      wardNo: wardRes.wardNo,
+      matchedReason: wardRes.matchedReason,
+      status: wardRes.status,
+    });
+  }
+
+  return mapped;
 }
 
 /**

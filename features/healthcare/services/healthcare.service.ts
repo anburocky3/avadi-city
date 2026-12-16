@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { prisma } from "@/lib/prisma";
-import { WARD_COORDINATES } from "@/lib/healthcare-discovery";
+import { hasValidCoordinates } from "@/lib/healthcare-discovery";
 import type { HealthcareFacility } from "@/features/healthcare/types";
 
 const FALLBACK_IMAGE =
@@ -35,7 +35,7 @@ export const getApprovedHealthcareFacilities = cache(async (): Promise<
     const hasPharmacy =
       typeLower.includes("pharmacy") ||
       services.some((service) => service.toLowerCase().includes("pharmacy"));
-    const coordinates = WARD_COORDINATES[facility.ward];
+    const hasCoords = hasValidCoordinates(facility.latitude, facility.longitude);
 
     return {
       id: facility.id,
@@ -58,8 +58,8 @@ export const getApprovedHealthcareFacilities = cache(async (): Promise<
       is24x7: facility.is24x7,
       openingTime: facility.openingTime,
       closingTime: facility.closingTime,
-      latitude: facility.latitude ?? coordinates?.lat ?? 13.1169,
-      longitude: facility.longitude ?? coordinates?.lng ?? 80.0972,
+      latitude: hasCoords ? facility.latitude : null,
+      longitude: hasCoords ? facility.longitude : null,
       hasEmergencyUnit,
       ambulancePhone: facility.ambulancePhone || undefined,
       services,

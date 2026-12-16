@@ -38,6 +38,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useWard } from "@/features/ward";
 import { useFeeds } from "../hooks/useFeeds";
 import { useComplaints } from "@/features/complaints/hooks/useComplaints";
+import { formatCardLocality } from "@/utils/helper";
 
 export interface Complaint {
   id: number | string;
@@ -1350,13 +1351,22 @@ export const FeedList: React.FC = () => {
                           {/* Line 2: Visibility (Public vs Ward), Street Hint, and Category */}
                           <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium select-none">
                             {/* Visibility Indicator */}
-                            <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold">
+                            <span
+                              title={(feed as any).authorStreet || undefined}
+                              className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold max-w-[180px]"
+                            >
                               <>
                                 <MapPin
                                   size={11}
                                   className="text-orange-500 shrink-0"
                                 />
-                                <span>Ward {resolvedWard}</span>
+                                <span className="truncate">
+                                  {formatCardLocality(
+                                    (feed as any).authorStreet,
+                                    (feed as any).location,
+                                    (feed as any).address,
+                                  )}
+                                </span>
                               </>
                             </span>
 
