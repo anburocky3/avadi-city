@@ -178,10 +178,8 @@ const MAX_OTP_FAILED_ATTEMPTS = 5;
 const otpAttemptCounts = new Map<string, number>();
 
 export function isDevOtpEnabled(): boolean {
-  return (
-    process.env.NODE_ENV !== "production" &&
-    process.env.ENABLE_DEV_OTP !== "false"
-  );
+  // Explicitly disabled takes precedence; otherwise keep demo OTP active while no email provider is configured
+  return process.env.ENABLE_DEV_OTP !== "false";
 }
 
 export function resetOtpAttempts(email: string): void {

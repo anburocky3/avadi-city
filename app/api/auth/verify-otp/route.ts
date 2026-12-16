@@ -10,12 +10,15 @@ import {
 } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/api-utils";
 
-async function setVerifiedCookie(email: string) {
+async function setVerifiedCookie(email: string, req: Request) {
   const verifiedToken = await signOnboardingToken(email.trim().toLowerCase());
+  const isHttps =
+    req.headers.get("x-forwarded-proto") === "https" ||
+    req.url.startsWith("https://");
   const cookieStore = await cookies();
   cookieStore.set("avadi_otp_verified", verifiedToken, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: process.env.NODE_ENV === "production" && isHttps,
     sameSite: "lax",
     maxAge: 30 * 60,
     path: "/",
@@ -69,7 +72,7 @@ export async function POST(req: Request) {
         /ECONNREFUSED/i.test(String(errObj.message || ""));
 
       if (devOtpActive && isConnErr && otp === "1234") {
-        await setVerifiedCookie(email);
+        await setVerifiedCookie(email, req);
         return NextResponse.json(
           { success: true, message: "Email verified successfully." },
           { status: 200 },
@@ -117,7 +120,7 @@ export async function POST(req: Request) {
     // Consume all pending tokens for this email and issue verified onboarding cookie
     await prisma.verificationToken.deleteMany({ where: { email } });
     resetOtpAttempts(email);
-    await setVerifiedCookie(email);
+    await setVerifiedCookie(email, req);
 
     return NextResponse.json(
       { success: true, message: "Email verified successfully." },
