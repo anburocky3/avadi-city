@@ -173,3 +173,30 @@ export async function isUserAdmin(
 
   return false;
 }
+
+const MAX_OTP_FAILED_ATTEMPTS = 5;
+const otpAttemptCounts = new Map<string, number>();
+
+export function isDevOtpEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== "production" &&
+    process.env.ENABLE_DEV_OTP !== "false"
+  );
+}
+
+export function resetOtpAttempts(email: string): void {
+  otpAttemptCounts.delete(email.trim().toLowerCase());
+}
+
+export function recordFailedOtpAttempt(email: string): {
+  locked: boolean;
+  attempts: number;
+} {
+  const key = email.trim().toLowerCase();
+  const attempts = (otpAttemptCounts.get(key) ?? 0) + 1;
+  otpAttemptCounts.set(key, attempts);
+  return {
+    locked: attempts >= MAX_OTP_FAILED_ATTEMPTS,
+    attempts,
+  };
+}

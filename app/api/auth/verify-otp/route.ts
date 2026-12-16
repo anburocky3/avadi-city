@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { stepOtpSchema } from "@/lib/validations/onboarding";
 import { prisma } from "@/lib/prisma";
-import { signOnboardingToken } from "@/lib/auth";
+import {
+  isDevOtpEnabled,
+  recordFailedOtpAttempt,
+  resetOtpAttempts,
+  signOnboardingToken,
+} from "@/lib/auth";
 import { parseJsonBody } from "@/lib/api-utils";
 
 async function setVerifiedCookie(email: string) {
@@ -22,7 +27,7 @@ export async function POST(req: Request) {
     const body = await parseJsonBody(req);
     if (!body) {
       return NextResponse.json(
-        { error: "Invalid request format" },
+        { error: "Invalid request format." },
         { status: 400 },
       );
     }
@@ -31,7 +36,7 @@ export async function POST(req: Request) {
     if (!validation.success) {
       return NextResponse.json(
         {
-          error: "Invalid request format",
+          error: "Invalid verification code. Please try again.",
           details: validation.error.flatten(),
         },
         { status: 400 },
@@ -39,41 +44,79 @@ export async function POST(req: Request) {
     }
 
     const email = validation.data.email.trim().toLowerCase();
-    const { otp } = validation.data;
+    const otp = validation.data.otp.trim();
+    const devOtpActive = isDevOtpEnabled();
 
-    const isDevMode = process.env.NODE_ENV !== "production";
+    // Look up the latest OTP token issued for this normalized email
+    let tokenRecord: {
+      id: string;
+      otp: string;
+      expiresAt: Date;
+    } | null = null;
+    try {
+      tokenRecord = await prisma.verificationToken.findFirst({
+        where: { email },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, otp: true, expiresAt: true },
+      });
+    } catch (dbErr: unknown) {
+      const errObj =
+        dbErr && typeof dbErr === "object"
+          ? (dbErr as { code?: string; message?: string })
+          : {};
+      const isConnErr =
+        errObj.code === "P1001" ||
+        /ECONNREFUSED/i.test(String(errObj.message || ""));
 
-    if (isDevMode && otp === "1234") {
-      await setVerifiedCookie(email);
-      return NextResponse.json(
-        { success: true, message: "Email verified successfully." },
-        { status: 200 },
-      );
+      if (devOtpActive && isConnErr && otp === "1234") {
+        await setVerifiedCookie(email);
+        return NextResponse.json(
+          { success: true, message: "Email verified successfully." },
+          { status: 200 },
+        );
+      }
+      throw dbErr;
     }
-
-    // Look up token in database
-    const tokenRecord = await prisma.verificationToken.findUnique({
-      where: { email_otp: { email, otp } },
-    });
 
     if (!tokenRecord) {
       return NextResponse.json(
-        { error: "Invalid verification code." },
+        { error: "Invalid verification code. Please try again." },
         { status: 400 },
       );
     }
 
-    // Check if expired
+    // Enforce expiration before validating digits
     if (new Date() > tokenRecord.expiresAt) {
-      await prisma.verificationToken.delete({ where: { id: tokenRecord.id } });
+      await prisma.verificationToken.deleteMany({ where: { email } });
+      resetOtpAttempts(email);
       return NextResponse.json(
-        { error: "Verification code has expired. Please request a new one." },
+        { error: "This verification code has expired. Request a new code." },
         { status: 400 },
       );
     }
 
-    // Clean up token after successful verification
-    await prisma.verificationToken.delete({ where: { id: tokenRecord.id } });
+    if (tokenRecord.otp !== otp) {
+      const { locked } = recordFailedOtpAttempt(email);
+      if (locked) {
+        await prisma.verificationToken.deleteMany({ where: { email } });
+        resetOtpAttempts(email);
+        return NextResponse.json(
+          {
+            error:
+              "Too many incorrect attempts. Please request a new verification code.",
+          },
+          { status: 429 },
+        );
+      }
+      return NextResponse.json(
+        { error: "Invalid verification code. Please try again." },
+        { status: 400 },
+      );
+    }
+
+    // Consume all pending tokens for this email and issue verified onboarding cookie
+    await prisma.verificationToken.deleteMany({ where: { email } });
+    resetOtpAttempts(email);
     await setVerifiedCookie(email);
 
     return NextResponse.json(
@@ -83,7 +126,7 @@ export async function POST(req: Request) {
   } catch (error: unknown) {
     console.error("Verify OTP Error:", error);
     return NextResponse.json(
-      { error: "Internal server error during verification." },
+      { error: "Unable to verify your code right now. Please try again." },
       { status: 500 },
     );
   }
