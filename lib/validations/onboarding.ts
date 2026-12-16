@@ -26,17 +26,18 @@ export const stepPersonalSchema = zod.object({
 });
 
 export const stepContactSchema = zod.object({
-  phone: zod.string().regex(/^[6-9]\d{9}$/, {
+  phone: zod.string().trim().regex(/^[6-9]\d{9}$/, {
     message: "Enter a valid 10-digit Indian mobile number",
   }),
-  email: zod.email({ message: "Enter a valid email address" }),
+  email: zod.string().trim().pipe(zod.email({ message: "Enter a valid email address" })),
 });
 
 export const stepOtpSchema = zod.object({
-  email: zod.email({ message: "Enter a valid email address" }),
+  email: zod.string().trim().pipe(zod.email({ message: "Enter a valid email address" })),
   otp: zod
     .string()
-    .length(4, { message: "Please enter the complete 4-digit code" }),
+    .trim()
+    .regex(/^\d{4}$/, { message: "Please enter the complete 4-digit code" }),
 });
 
 export const stepWardSchema = zod.object({
