@@ -34,6 +34,7 @@ import { Modal, EmptyState } from "@/components/shared-components";
 import useToast from "@/hooks/useToast";
 import { useWard } from "@/features/ward";
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import { toggleJobFeatured } from "@/features/jobs/services/jobs.service";
 import { useJobsDashboard } from "@/features/jobs/hooks/useJobsDashboard";
 import type {
@@ -630,9 +631,11 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                           size={13}
                           className="shrink-0 text-orange-500 group-hover:scale-110 transition-transform"
                         />
-                        <span className="underline underline-offset-2 decoration-slate-300 dark:decoration-slate-700 group-hover:decoration-orange-500">
-                          {job.location ||
-                            `Market Road, Avadi (Ward ${job.ward})`}
+                        <span
+                          title={job.address || job.location}
+                          className="underline underline-offset-2 decoration-slate-300 dark:decoration-slate-700 group-hover:decoration-orange-500"
+                        >
+                          {formatCardStreetStub(job.address, job.location)}
                         </span>
                       </button>
                     </div>
@@ -1220,8 +1223,11 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                             <span className="text-slate-400 font-normal">
                               •
                             </span>
-                            <span className="text-slate-500 font-medium truncate">
-                              {job.location || `Ward ${job.ward}, Avadi`}
+                            <span
+                              title={job.address || job.location}
+                              className="text-slate-500 font-medium truncate"
+                            >
+                              {formatCardLocality(job.address, job.location)}
                             </span>
                           </div>
                         </div>
@@ -1473,8 +1479,17 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                 <h4 className="text-sm font-black text-slate-900 dark:text-white truncate">
                   {selectedMapJob.role}
                 </h4>
-                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-600 border border-orange-500/20 shrink-0">
-                  Ward {selectedMapJob.ward}
+                <span
+                  title={selectedMapJob.address || selectedMapJob.location}
+                  className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-600 border border-orange-500/20 shrink-0 max-w-[160px]"
+                >
+                  <MapPin size={10} className="shrink-0" />
+                  <span className="truncate">
+                    {formatCardLocality(
+                      selectedMapJob.address,
+                      selectedMapJob.location,
+                    )}
+                  </span>
                 </span>
               </div>
               <p className="text-xs font-bold text-orange-600 dark:text-orange-400 flex items-center gap-1">
@@ -1485,8 +1500,7 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                 <MapPin size={13} className="shrink-0 text-slate-400" />
                 <span>
                   {selectedMapJob.address ||
-                    selectedMapJob.location ||
-                    `Ward ${selectedMapJob.ward}, Avadi`}
+                    formatCardLocality(selectedMapJob.location)}
                 </span>
               </p>
             </div>

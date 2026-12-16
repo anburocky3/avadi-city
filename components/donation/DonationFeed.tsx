@@ -26,6 +26,7 @@ import {
 import { StatusBadge } from "@/components/volunteer/StatusBadge";
 import { ReportModal } from "./ReportModal";
 import donationService from "@/services/donationService";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import toast from "@/utils/toast";
 
 export interface DonationFeedProps {
@@ -487,9 +488,14 @@ export const DonationFeed: React.FC<DonationFeedProps> = ({
                     )}
                   </div>
 
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 font-bold bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 px-2 py-0.5 rounded-lg flex items-center">
-                    <MapPin size={11} className="mr-0.5 text-primary" />
-                    Ward {req.ward}
+                  <div
+                    title={req.address}
+                    className="text-[10px] text-slate-500 dark:text-slate-400 font-bold bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 px-2 py-0.5 rounded-lg flex items-center max-w-[160px]"
+                  >
+                    <MapPin size={11} className="mr-0.5 text-primary shrink-0" />
+                    <span className="truncate">
+                      {formatCardLocality(req.address)}
+                    </span>
                   </div>
                 </div>
 
@@ -503,11 +509,16 @@ export const DonationFeed: React.FC<DonationFeedProps> = ({
                       {req.description}
                     </p>
                   )}
-                  <p className="text-[11px] text-slate-400 flex items-center gap-1 pt-0.5">
-                    <MapPin size={11} className="text-slate-400" />
-                    <span>{req.address}</span>
+                  <p
+                    title={req.address}
+                    className="text-xs text-slate-600 dark:text-slate-300 font-semibold flex items-center gap-1.5 pt-0.5"
+                  >
+                    <MapPin size={12} className="text-primary shrink-0" />
+                    <span className="truncate">
+                      {formatCardStreetStub(req.address)}
+                    </span>
                     {req.organisation?.name && (
-                      <span className="font-semibold text-teal-700 dark:text-teal-400 ml-1">
+                      <span className="font-semibold text-teal-700 dark:text-teal-400 ml-1 shrink-0">
                         · {req.organisation.name}
                       </span>
                     )}

@@ -50,10 +50,14 @@ export async function POST(req: Request) {
       password,
       wardNumber,
       streetName,
+      address,
+      latitude,
+      longitude,
       notification_enabled,
     } = validation.data;
 
     const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPhone = phone.trim();
     const isDevMode = process.env.NODE_ENV !== "production";
 
     if (!isDevMode) {
@@ -71,7 +75,7 @@ export async function POST(req: Request) {
     // 2. Check if phone or email already belongs to an existing registered citizen
     const existingUser = await prisma.user.findFirst({
       where: {
-        OR: [{ email: normalizedEmail }, { phone }],
+        OR: [{ email: normalizedEmail }, { phone: normalizedPhone }],
       },
       select: { id: true },
     });
@@ -86,21 +90,40 @@ export async function POST(req: Request) {
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
+    const trimmedName = name.trim();
+    const trimmedStreetName = streetName.trim().slice(0, 191);
+    const trimmedAddress = address.trim();
+    const mappedBloodGroup = (bloodGroupEnumMap[bloodGroup] ||
+      bloodGroup) as BloodGroup;
 
-    // 3. Save user to database (or dev fallback if DB offline locally)
-    let newUser: { id: string; name: string; wardNumber: number };
+    // 3. Save new citizen record with validated residential coordinates and ward.
+    // If an already-running dev server holds a stale pre-generate Prisma DMMF in memory,
+    // fall back within a transaction to inserting base fields + updating location columns safely.
+    let newUser: {
+      id: string;
+      name: string;
+      wardNumber: number;
+      streetName: string;
+      address?: string | null;
+      latitude?: number | null;
+      longitude?: number | null;
+    };
+
     try {
       newUser = await prisma.user.create({
         data: {
-          name,
+          name: trimmedName,
           gender: gender as Gender,
           dob: new Date(dob),
-          bloodGroup: (bloodGroupEnumMap[bloodGroup] || bloodGroup) as BloodGroup,
-          phone,
+          bloodGroup: mappedBloodGroup,
+          phone: normalizedPhone,
           email: normalizedEmail,
           password: hashedPassword,
           wardNumber,
-          streetName,
+          streetName: trimmedStreetName,
+          address: trimmedAddress,
+          latitude,
+          longitude,
           notificationEnabled: notification_enabled,
           isVerified: true,
         },
@@ -108,19 +131,55 @@ export async function POST(req: Request) {
           id: true,
           name: true,
           wardNumber: true,
+          streetName: true,
+          address: true,
+          latitude: true,
+          longitude: true,
         },
       });
-    } catch (dbErr: unknown) {
-      console.warn("DB save failed during onboarding:", dbErr);
-      if (isDevMode) {
-        newUser = {
-          id: "dev-user-" + Date.now(),
-          name,
-          wardNumber: wardNumber || 14,
-        };
-      } else {
-        throw dbErr;
+    } catch (createErr: any) {
+      const errMsg = String(createErr?.message || "");
+      const isStaleClientFieldErr =
+        createErr?.name === "PrismaClientValidationError" ||
+        /Unknown argument `(?:address|latitude|longitude)`/i.test(errMsg);
+
+      if (!isStaleClientFieldErr) {
+        throw createErr;
       }
+
+      newUser = await prisma.$transaction(async (tx) => {
+        const created = await tx.user.create({
+          data: {
+            name: trimmedName,
+            gender: gender as Gender,
+            dob: new Date(dob),
+            bloodGroup: mappedBloodGroup,
+            phone: normalizedPhone,
+            email: normalizedEmail,
+            password: hashedPassword,
+            wardNumber,
+            streetName: trimmedStreetName,
+            notificationEnabled: notification_enabled,
+            isVerified: true,
+          },
+        });
+
+        await tx.$executeRaw`
+          UPDATE users
+          SET address = ${trimmedAddress}, latitude = ${latitude}, longitude = ${longitude}
+          WHERE id = ${created.id}
+        `;
+
+        return {
+          id: created.id,
+          name: created.name,
+          wardNumber: created.wardNumber,
+          streetName: created.streetName,
+          address: trimmedAddress,
+          latitude,
+          longitude,
+        };
+      });
     }
 
     const cookieStore = await cookies();
@@ -134,14 +193,33 @@ export async function POST(req: Request) {
           id: newUser.id,
           name: newUser.name,
           wardNumber: newUser.wardNumber,
+          streetName: newUser.streetName,
+          address: newUser.address ?? trimmedAddress,
+          latitude: newUser.latitude ?? latitude,
+          longitude: newUser.longitude ?? longitude,
         },
       },
       { status: 201 },
     );
   } catch (error: unknown) {
     console.error("Onboarding Save Error:", error);
+    const errObj =
+      error && typeof error === "object"
+        ? (error as { code?: string; message?: string })
+        : {};
+    if (errObj.code === "P2002") {
+      return NextResponse.json(
+        { error: "Email or mobile number is already registered." },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
-      { error: "Failed to save onboarding data to the database." },
+      {
+        error:
+          process.env.NODE_ENV !== "production" && errObj.message
+            ? `Failed to save onboarding data: ${errObj.message}`
+            : "Failed to save onboarding data to the database.",
+      },
       { status: 500 },
     );
   }

@@ -20,23 +20,53 @@ export async function GET() {
 
     const isDevMode = process.env.NODE_ENV !== "production";
 
-    let user = null;
+    let user: any = null;
     try {
-      user = await prisma.user.findUnique({
-        where: { id: session.userId },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-          gender: true,
-          avatar: true,
-          bloodGroup: true,
-          wardNumber: true,
-          streetName: true,
-          isVerified: true,
-        },
-      });
+      try {
+        user = await prisma.user.findUnique({
+          where: { id: session.userId },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            gender: true,
+            avatar: true,
+            bloodGroup: true,
+            wardNumber: true,
+            streetName: true,
+            address: true,
+            latitude: true,
+            longitude: true,
+            isVerified: true,
+          },
+        });
+      } catch (selectErr: any) {
+        if (
+          selectErr?.name === "PrismaClientValidationError" ||
+          /Unknown field `(?:address|latitude|longitude)`/i.test(
+            String(selectErr?.message || ""),
+          )
+        ) {
+          user = await prisma.user.findUnique({
+            where: { id: session.userId },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              phone: true,
+              gender: true,
+              avatar: true,
+              bloodGroup: true,
+              wardNumber: true,
+              streetName: true,
+              isVerified: true,
+            },
+          });
+        } else {
+          throw selectErr;
+        }
+      }
     } catch (dbErr) {
       console.warn("DB offline during me check:", dbErr);
     }

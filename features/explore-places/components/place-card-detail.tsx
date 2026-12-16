@@ -25,7 +25,7 @@ import {
 
 import { useWard } from "@/context/wardContext";
 import useToast from "@/hooks/useToast";
-import { timeAgo } from "@/utils/helper";
+import { timeAgo, formatCardLocality } from "@/utils/helper";
 import { buildGoogleMapsDirectionsUrl } from "@/lib/coordinates";
 import { getWardName } from "@/data/wards";
 import { PlaceDetail, PlaceReviewItem, PlaceReviewStats } from "../types";
@@ -302,9 +302,15 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
           />
 
           {/* Badges on Cover */}
-          <div className="absolute top-4 left-4 flex flex-wrap gap-2">
-            <span className="bg-slate-900/85 backdrop-blur-md text-white font-black text-xs px-3.5 py-1.5 rounded-full shadow-lg">
-              Ward {place.ward}
+          <div className="absolute top-4 left-4 flex flex-wrap gap-2 max-w-[80%]">
+            <span
+              title={place.address}
+              className="inline-flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md text-white font-black text-xs px-3.5 py-1.5 rounded-full shadow-lg max-w-full"
+            >
+              <MapPin size={12} className="shrink-0 text-primary" />
+              <span className="truncate">
+                {formatCardLocality(place.address, place.areaLandmark)}
+              </span>
             </span>
             {place.is24x7 && (
               <span className="bg-rose-600 text-white font-black text-xs uppercase px-3 py-1.5 rounded-full shadow-lg flex items-center gap-1">

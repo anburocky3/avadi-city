@@ -5,6 +5,11 @@ import * as zod from "zod";
 import { prisma } from "@/lib/prisma";
 import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
 import { parseWardParam, uploadPublicImageFile } from "@/lib/api-utils";
+import {
+  hasValidCoordinates,
+  matchesHealthcareCategory,
+  sortFacilitiesByDistance,
+} from "@/lib/healthcare-discovery";
 
 const createHospitalSchema = zod.object({
   name: zod.string().trim().min(2, "Facility Name must be at least 2 characters").max(120),
@@ -59,6 +64,33 @@ export async function GET(request: Request) {
     const categoryParam = searchParams.get("category");
     const statusParam = searchParams.get("status") || "APPROVED";
     const myParam = searchParams.get("my");
+    const rawLat = searchParams.get("lat") ?? searchParams.get("latitude");
+    const rawLng = searchParams.get("lng") ?? searchParams.get("longitude");
+
+    let userCoords: { lat: number; lng: number } | null = null;
+    if (rawLat !== null || rawLng !== null) {
+      const parsedLat = rawLat !== null && rawLat.trim() !== "" ? Number(rawLat) : NaN;
+      const parsedLng = rawLng !== null && rawLng.trim() !== "" ? Number(rawLng) : NaN;
+      if (
+        !Number.isFinite(parsedLat) ||
+        !Number.isFinite(parsedLng) ||
+        parsedLat < -90 ||
+        parsedLat > 90 ||
+        parsedLng < -180 ||
+        parsedLng > 180
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Invalid latitude or longitude query parameters.",
+          },
+          { status: 400 }
+        );
+      }
+      if (hasValidCoordinates(parsedLat, parsedLng)) {
+        userCoords = { lat: parsedLat, lng: parsedLng };
+      }
+    }
 
     const whereClause: any = {};
 
@@ -87,15 +119,37 @@ export async function GET(request: Request) {
       whereClause.ward = wardNum;
     }
 
-    if (categoryParam && categoryParam !== "All") {
-      whereClause.facilityType = { contains: categoryParam };
-    }
-
-    const facilities =
+    const rawFacilities =
       (await (prisma as any).healthcareFacility?.findMany({
         where: whereClause,
         orderBy: { createdAt: "desc" },
       })) || [];
+
+    const categoryFiltered =
+      categoryParam && categoryParam !== "All"
+        ? (rawFacilities as Array<{
+            category?: string | null;
+            facilityType?: string | null;
+            is24x7?: boolean;
+            emergencyAvailable?: boolean;
+            latitude?: number | null;
+            longitude?: number | null;
+          }>).filter((f) =>
+            matchesHealthcareCategory(
+              {
+                category: f.category,
+                facilityType: f.facilityType,
+                is24x7: f.is24x7,
+                hasEmergencyUnit: f.emergencyAvailable || f.is24x7,
+              },
+              categoryParam
+            )
+          )
+        : rawFacilities;
+
+    const facilities = userCoords
+      ? sortFacilitiesByDistance(categoryFiltered, userCoords)
+      : categoryFiltered;
 
     return NextResponse.json({
       success: true,

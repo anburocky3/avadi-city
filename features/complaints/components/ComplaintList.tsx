@@ -16,6 +16,7 @@ import { Complaint } from "@/context/wardContext";
 import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import { useRouter } from "next/navigation";
 import { reverseGeocodeAvadi } from "@/lib/wards";
+import { formatCardLocality } from "@/utils/helper";
 
 export default function ComplaintList({
   data,
@@ -218,8 +219,11 @@ export default function ComplaintList({
                       <span className="font-mono text-xs font-black text-orange-600 dark:text-orange-400 bg-orange-500/10 px-2 py-0.5 rounded-md border border-orange-500/20">
                         {formattedIssueId}
                       </span>
-                      <span className="text-xs font-bold text-slate-400">
-                        Ward {complaint.ward || complaint.incidentWard || 14} ·{" "}
+                      <span
+                        title={complaint.address || undefined}
+                        className="text-xs font-bold text-slate-400"
+                      >
+                        {formatCardLocality(complaint.address)} ·{" "}
                         {complaint.subCategory || complaint.category}
                       </span>
                     </div>

@@ -29,6 +29,7 @@ import {
 import { useTranslations } from "next-intl";
 import { isShopOpenNow, getSearchMatchScore } from "@/lib/food-discovery";
 import { getFoodDetailHref } from "@/lib/food-slugs";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import { wards as allWardsData } from "@/data/wards";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useWard } from "@/features/ward";
@@ -687,10 +688,16 @@ export const FoodClient: React.FC<FoodClientProps> = ({
                     <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 line-clamp-1">
                       {spot.specialty}
                     </p>
-                    <div className="pt-1 flex items-center justify-between">
+                    <div className="pt-1 flex items-center justify-between gap-2">
                       {renderRatingSummary(spot)}
-                      <span className="text-[9px] font-bold text-slate-400">
-                        Ward {spot.ward}
+                      <span
+                        title={spot.address}
+                        className="inline-flex items-center gap-1 text-[9px] font-bold text-slate-400 min-w-0 max-w-[55%]"
+                      >
+                        <MapPin size={10} className="shrink-0 text-rose-500" />
+                        <span className="truncate">
+                          {formatCardLocality(spot.address)}
+                        </span>
                       </span>
                     </div>
                   </div>
@@ -767,9 +774,12 @@ export const FoodClient: React.FC<FoodClientProps> = ({
                     <div className="flex items-center justify-between mt-2 pt-1 border-t border-slate-100 dark:border-slate-800">
                       <Badge
                         variant="primary"
-                        className="text-[9px] w-fit font-black"
+                        className="text-[9px] w-fit max-w-[140px] font-black inline-flex items-center gap-1"
                       >
-                        Ward {spot.ward} Kitchen
+                        <MapPin size={9} className="shrink-0" />
+                        <span className="truncate" title={spot.address}>
+                          {formatCardLocality(spot.address)}
+                        </span>
                       </Badge>
 
                       {spot.isLateNight && (
@@ -928,8 +938,14 @@ export const FoodClient: React.FC<FoodClientProps> = ({
                                 ? `${spot.foodType.toUpperCase()} EATERIES`
                                 : "LOCAL FOOD SPOT"}
                           </span>
-                          <span className="text-xs font-semibold text-slate-400 dark:text-slate-500">
-                            Ward {spot.ward}
+                          <span
+                            title={spot.address}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400 dark:text-slate-500 max-w-[55%]"
+                          >
+                            <MapPin size={11} className="shrink-0 text-rose-500" />
+                            <span className="truncate">
+                              {formatCardLocality(spot.address)}
+                            </span>
                           </span>
                         </div>
 
@@ -986,22 +1002,22 @@ export const FoodClient: React.FC<FoodClientProps> = ({
                         )}
                       </div>
 
-                      {/* Footer: Address & Action */}
-                      <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800 gap-2">
-                        <span className="text-xs font-medium text-slate-400 dark:text-slate-500 truncate max-w-[55%] flex items-center">
+                      {/* Footer: Street Stub & Action */}
+                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                        <p
+                          title={getSpotDisplayLocation(spot)}
+                          className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-start gap-1.5 leading-snug"
+                        >
                           <MapPin
-                            size={12}
-                            className="mr-1 text-slate-400 shrink-0"
+                            size={13}
+                            className="mt-0.5 text-rose-500 shrink-0"
                           />
-                          <span
-                            className="truncate"
-                            title={getSpotDisplayLocation(spot)}
-                          >
-                            {getSpotDisplayLocation(spot)}
+                          <span className="line-clamp-1">
+                            {formatCardStreetStub(getSpotDisplayLocation(spot))}
                           </span>
-                        </span>
+                        </p>
 
-                        <div className="flex items-center space-x-2 shrink-0">
+                        <div className="flex items-center justify-end space-x-2">
                           <Link
                             href={getFoodDetailHref(spot, allSpots)}
                             onClick={(e) => {

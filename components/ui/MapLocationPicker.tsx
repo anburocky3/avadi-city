@@ -10,6 +10,10 @@ const MapLocationPicker = ({
   defaultLat = 13.1169,
   defaultLng = 80.0972,
   zoom,
+  notifyOnMount = true,
+  mapHeightClassName = "h-64",
+  currentLocationLabel = "Use My Current Location",
+  locationButtonIcon = "crosshair",
   onLocationSelect,
   onError,
   onReverseGeocode,
@@ -17,6 +21,10 @@ const MapLocationPicker = ({
   defaultLat?: number;
   defaultLng?: number;
   zoom?: number;
+  notifyOnMount?: boolean;
+  mapHeightClassName?: string;
+  currentLocationLabel?: string;
+  locationButtonIcon?: "crosshair" | "pin";
   onLocationSelect: (lat: number, lng: number) => void;
   onError: (msg: string | null) => void;
   onReverseGeocode?: (lat: number, lng: number) => void;
@@ -31,6 +39,7 @@ const MapLocationPicker = ({
   const lastEmittedCoordsRef = useRef<{ lat: number; lng: number } | null>(
     null,
   );
+  const lastValidCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const isMountedRef = useRef(true);
   const [isLocating, setIsLocating] = useState(false);
 
@@ -39,6 +48,7 @@ const MapLocationPicker = ({
     defaultLat,
     defaultLng,
     zoom,
+    notifyOnMount,
     onLocationSelect,
     onError,
     onReverseGeocode,
@@ -48,6 +58,7 @@ const MapLocationPicker = ({
       defaultLat,
       defaultLng,
       zoom,
+      notifyOnMount,
       onLocationSelect,
       onError,
       onReverseGeocode,
@@ -110,6 +121,7 @@ const MapLocationPicker = ({
         }
 
         lastEmittedCoordsRef.current = { lat: latitude, lng: longitude };
+        lastValidCoordsRef.current = { lat: latitude, lng: longitude };
         moveMapAndMarker(latitude, longitude, 17);
         currentOnSelect(latitude, longitude);
         currentOnReverseGeocode?.(latitude, longitude);
@@ -159,151 +171,187 @@ const MapLocationPicker = ({
       return;
     }
 
-    const L = require("leaflet");
-    const containerEl = mapRef.current;
+    try {
+      const L = require("leaflet");
+      const containerEl = mapRef.current;
 
-    delete L.Icon.Default.prototype._getIconUrl;
-    L.Icon.Default.mergeOptions({
-      iconRetinaUrl:
-        "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-      iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-      shadowUrl:
-        "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-    });
+      delete L.Icon.Default.prototype._getIconUrl;
+      L.Icon.Default.mergeOptions({
+        iconRetinaUrl:
+          "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
+        iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+        shadowUrl:
+          "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
+      });
 
-    // Define Avadi Bounding Box (~20km radius equivalent)
-    const avadiBounds = L.latLngBounds(
-      L.latLng(13.01, 79.99), // South-West Limit
-      L.latLng(13.22, 80.2), // North-East Limit
-    );
-    avadiBoundsRef.current = avadiBounds;
+      // Define Avadi Bounding Box (~20km radius equivalent)
+      const avadiBounds = L.latLngBounds(
+        L.latLng(13.01, 79.99), // South-West Limit
+        L.latLng(13.22, 80.2), // North-East Limit
+      );
+      avadiBoundsRef.current = avadiBounds;
 
-    const {
-      defaultLat: initLat,
-      defaultLng: initLng,
-      zoom: initZoomProp,
-    } = latestPropsRef.current;
-    const safeLat = Number.isFinite(initLat) ? initLat : 13.1169;
-    const safeLng = Number.isFinite(initLng) ? initLng : 80.0972;
-    const initialZoom = initZoomProp ?? 14;
-
-    const map = L.map(containerEl, {
-      maxBounds: avadiBounds, // Restricts panning outside Avadi
-      maxBoundsViscosity: 1.0,
-      minZoom: 11,
-      maxZoom: 18,
-    }).setView([safeLat, safeLng], initialZoom);
-
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "© OpenStreetMap contributors",
-    }).addTo(map);
-
-    const marker = L.marker([safeLat, safeLng], {
-      draggable: true,
-    }).addTo(map);
-
-    // Validation Function using latestPropsRef so callbacks/fallback never go stale
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const validateAndSetLocation = (latlng: any) => {
       const {
-        defaultLat: curDefaultLat,
-        defaultLng: curDefaultLng,
-        zoom: curZoom,
-        onLocationSelect: currentOnSelect,
-        onError: currentOnError,
-        onReverseGeocode: currentOnReverseGeocode,
+        defaultLat: initLat,
+        defaultLng: initLng,
+        zoom: initZoomProp,
+        notifyOnMount: shouldNotifyOnMount,
+        onLocationSelect: initOnSelect,
       } = latestPropsRef.current;
+      const safeLat = Number.isFinite(initLat) ? initLat : 13.1169;
+      const safeLng = Number.isFinite(initLng) ? initLng : 80.0972;
+      const initialZoom = initZoomProp ?? 14;
 
-      if (avadiBounds.contains(latlng)) {
-        lastEmittedCoordsRef.current = { lat: latlng.lat, lng: latlng.lng };
-        marker.setLatLng(latlng);
-        currentOnSelect(latlng.lat, latlng.lng);
-        currentOnError(null);
-        currentOnReverseGeocode?.(latlng.lat, latlng.lng);
-      } else {
-        const fallbackLat = Number.isFinite(curDefaultLat)
-          ? curDefaultLat
-          : 13.1169;
-        const fallbackLng = Number.isFinite(curDefaultLng)
-          ? curDefaultLng
-          : 80.0972;
-        lastEmittedCoordsRef.current = { lat: fallbackLat, lng: fallbackLng };
-        if (typeof map.stop === "function") {
-          map.stop();
-        }
-        marker.setLatLng([fallbackLat, fallbackLng]);
-        map.setView([fallbackLat, fallbackLng], curZoom ?? initialZoom, {
-          animate: false,
-        });
-        currentOnSelect(fallbackLat, fallbackLng);
-        currentOnError("Location must be within Avadi Corporation limits.");
-      }
-    };
+      const map = L.map(containerEl, {
+        maxBounds: avadiBounds, // Restricts panning outside Avadi
+        maxBoundsViscosity: 1.0,
+        minZoom: 11,
+        maxZoom: 18,
+      }).setView([safeLat, safeLng], initialZoom);
 
-    marker.on("dragend", () => validateAndSetLocation(marker.getLatLng()));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    map.on("click", (e: any) => validateAndSetLocation(e.latlng));
-
-    mapInstance.current = map;
-    markerInstance.current = marker;
-
-    // Recalculate tiles cleanly when container settles or resizes (modals, step transitions, responsive changes)
-    let rafId: number | null = null;
-    const scheduleInvalidate = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        if (mapInstance.current) {
-          mapInstance.current.invalidateSize({ pan: false });
+      let loadedTileCount = 0;
+      let failedTileCount = 0;
+      const tileLayer = L.tileLayer(
+        "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        {
+          attribution: "© OpenStreetMap contributors",
+        },
+      );
+      tileLayer.on("tileload", () => {
+        loadedTileCount += 1;
+      });
+      tileLayer.on("tileerror", () => {
+        failedTileCount += 1;
+        if (loadedTileCount === 0 && failedTileCount >= 4) {
+          latestPropsRef.current.onError(
+            "Map tiles could not load cleanly. Check your connection or search your street above.",
+          );
         }
       });
-    };
+      tileLayer.addTo(map);
 
-    const resizeObserver =
-      typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(scheduleInvalidate)
-        : null;
-    resizeObserver?.observe(containerEl);
+      const marker = L.marker([safeLat, safeLng], {
+        draggable: true,
+      }).addTo(map);
 
-    const mountTimer = setTimeout(() => {
-      if (!isMountedRef.current || !mapInstance.current || !markerInstance.current) {
-        return;
+      // Validation Function using latestPropsRef so callbacks/fallback never go stale
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const validateAndSetLocation = (latlng: any) => {
+        const {
+          defaultLat: curDefaultLat,
+          defaultLng: curDefaultLng,
+          zoom: curZoom,
+          notifyOnMount: curNotifyOnMount,
+          onLocationSelect: currentOnSelect,
+          onError: currentOnError,
+          onReverseGeocode: currentOnReverseGeocode,
+        } = latestPropsRef.current;
+
+        if (avadiBounds.contains(latlng)) {
+          lastEmittedCoordsRef.current = { lat: latlng.lat, lng: latlng.lng };
+          lastValidCoordsRef.current = { lat: latlng.lat, lng: latlng.lng };
+          marker.setLatLng(latlng);
+          currentOnSelect(latlng.lat, latlng.lng);
+          currentOnError(null);
+          currentOnReverseGeocode?.(latlng.lat, latlng.lng);
+        } else {
+          const fallbackLat =
+            lastValidCoordsRef.current?.lat ??
+            (Number.isFinite(curDefaultLat) ? curDefaultLat : 13.1169);
+          const fallbackLng =
+            lastValidCoordsRef.current?.lng ??
+            (Number.isFinite(curDefaultLng) ? curDefaultLng : 80.0972);
+          lastEmittedCoordsRef.current = { lat: fallbackLat, lng: fallbackLng };
+          if (typeof map.stop === "function") {
+            map.stop();
+          }
+          marker.setLatLng([fallbackLat, fallbackLng]);
+          map.setView([fallbackLat, fallbackLng], curZoom ?? initialZoom, {
+            animate: false,
+          });
+          if (curNotifyOnMount || lastValidCoordsRef.current) {
+            currentOnSelect(fallbackLat, fallbackLng);
+          }
+          currentOnError(
+            "Selected location is outside Avadi Corporation limits. Please place the pin inside Avadi.",
+          );
+        }
+      };
+
+      marker.on("dragend", () => validateAndSetLocation(marker.getLatLng()));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      map.on("click", (e: any) => validateAndSetLocation(e.latlng));
+
+      mapInstance.current = map;
+      markerInstance.current = marker;
+      if (shouldNotifyOnMount) {
+        lastValidCoordsRef.current = { lat: safeLat, lng: safeLng };
+        initOnSelect(safeLat, safeLng);
       }
-      mapInstance.current.invalidateSize({ pan: false });
 
-      // Ensure dynamically mounted maps pick up any coordinate update that arrived during chunk load
-      if (!lastEmittedCoordsRef.current) {
-        const { defaultLat: latestLat, defaultLng: latestLng, zoom: latestZoom } =
-          latestPropsRef.current;
-        if (Number.isFinite(latestLat) && Number.isFinite(latestLng)) {
-          const curPos = markerInstance.current.getLatLng();
-          const hasChanged =
-            Math.abs(curPos.lat - latestLat) > COORD_EPSILON ||
-            Math.abs(curPos.lng - latestLng) > COORD_EPSILON;
-          if (hasChanged) {
-            const z =
-              latestZoom ?? Math.max(mapInstance.current.getZoom() || 15, 16);
-            moveMapAndMarker(latestLat, latestLng, z);
+      // Recalculate tiles cleanly when container settles or resizes (modals, step transitions, responsive changes)
+      let rafId: number | null = null;
+      const scheduleInvalidate = () => {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (mapInstance.current) {
+            mapInstance.current.invalidateSize({ pan: false });
+          }
+        });
+      };
+
+      const resizeObserver =
+        typeof ResizeObserver !== "undefined"
+          ? new ResizeObserver(scheduleInvalidate)
+          : null;
+      resizeObserver?.observe(containerEl);
+
+      const mountTimer = setTimeout(() => {
+        if (!isMountedRef.current || !mapInstance.current || !markerInstance.current) {
+          return;
+        }
+        mapInstance.current.invalidateSize({ pan: false });
+
+        // Ensure dynamically mounted maps pick up any coordinate update that arrived during chunk load
+        if (!lastEmittedCoordsRef.current) {
+          const { defaultLat: latestLat, defaultLng: latestLng, zoom: latestZoom } =
+            latestPropsRef.current;
+          if (Number.isFinite(latestLat) && Number.isFinite(latestLng)) {
+            const curPos = markerInstance.current.getLatLng();
+            const hasChanged =
+              Math.abs(curPos.lat - latestLat) > COORD_EPSILON ||
+              Math.abs(curPos.lng - latestLng) > COORD_EPSILON;
+            if (hasChanged) {
+              const z =
+                latestZoom ?? Math.max(mapInstance.current.getZoom() || 15, 16);
+              moveMapAndMarker(latestLat, latestLng, z);
+            }
           }
         }
-      }
-    }, 250);
+      }, 250);
 
-    return () => {
-      isMountedRef.current = false;
-      clearTimeout(mountTimer);
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      resizeObserver?.disconnect();
-      if (mapInstance.current) {
-        mapInstance.current.off();
-        mapInstance.current.remove();
-        mapInstance.current = null;
-        markerInstance.current = null;
-        avadiBoundsRef.current = null;
-        lastEmittedCoordsRef.current = null;
-      }
-    };
-  }, []);
+      return () => {
+        isMountedRef.current = false;
+        clearTimeout(mountTimer);
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        resizeObserver?.disconnect();
+        if (mapInstance.current) {
+          mapInstance.current.off();
+          mapInstance.current.remove();
+          mapInstance.current = null;
+          markerInstance.current = null;
+          avadiBoundsRef.current = null;
+          lastEmittedCoordsRef.current = null;
+        }
+      };
+    } catch {
+      latestPropsRef.current.onError(
+        "Interactive map failed to initialize. Please use street search above to select your location.",
+      );
+      return;
+    }
+  }, [moveMapAndMarker]);
 
   // Sync marker position and map center when coordinates change externally
   useEffect(() => {
@@ -354,8 +402,12 @@ const MapLocationPicker = ({
           </>
         ) : (
           <>
-            <Crosshair size={16} />
-            <span>Use My Current Location</span>
+            {locationButtonIcon === "pin" ? (
+              <MapPin size={16} className="shrink-0 text-primary" />
+            ) : (
+              <Crosshair size={16} className="shrink-0" />
+            )}
+            <span>{currentLocationLabel}</span>
           </>
         )}
       </button>
@@ -363,7 +415,7 @@ const MapLocationPicker = ({
       {/* Map Container */}
       <div
         ref={mapRef}
-        className="w-full h-64 rounded-2xl z-0 relative border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden"
+        className={`w-full ${mapHeightClassName} rounded-2xl z-0 relative border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden`}
       />
 
       {/* Map Instructions */}

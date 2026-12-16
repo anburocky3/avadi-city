@@ -5,7 +5,10 @@ import { PrismaClient } from "../prisma/generated/prisma/client";
 // 1. Declare a global variable to hold the Prisma instance across hot reloads
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
+  prismaSchemaVersion?: string;
 };
+
+const PRISMA_SCHEMA_VERSION = "2026-12-12-user-location";
 
 // 2. Function to instantiate the client and pool
 function createPrismaClient() {
@@ -31,12 +34,17 @@ function createPrismaClient() {
   });
 }
 
-// 3. Reuse the existing client if available, otherwise create a new one
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
+// 3. Reuse the existing client if schema matches, otherwise instantiate a fresh client
+export const prisma =
+  globalForPrisma.prisma &&
+  globalForPrisma.prismaSchemaVersion === PRISMA_SCHEMA_VERSION
+    ? globalForPrisma.prisma
+    : createPrismaClient();
 
 // 4. Save the instance globally in development mode to survive hot reloads
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
+  globalForPrisma.prismaSchemaVersion = PRISMA_SCHEMA_VERSION;
 }
 
 // 5. Graceful shutdown — release all pool connections on process exit

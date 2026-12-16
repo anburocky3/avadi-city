@@ -37,6 +37,7 @@ import {
   parsePropertySlug,
 } from "@/lib/rental-slugs";
 import { useWard } from "@/features/ward";
+import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 
 export type { RentalProperty } from "@/types/rental";
 
@@ -799,10 +800,16 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
                     <div>
                       {/* Ward & Street */}
                       <div className="flex items-center text-xs text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                        <span className="flex items-center gap-1 text-primary font-bold">
-                          <MapPin size={14} />
-                          <span>
-                            Ward {rental.ward} · {rental.streetName || "Avadi"}
+                        <span
+                          title={rental.location || rental.streetName}
+                          className="flex items-center gap-1 text-primary font-bold min-w-0"
+                        >
+                          <MapPin size={14} className="shrink-0" />
+                          <span className="truncate">
+                            {formatCardStreetStub(
+                              rental.streetName,
+                              rental.location,
+                            )}
                           </span>
                         </span>
                       </div>
@@ -1645,7 +1652,7 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
                 <MapPin size={16} className="text-primary shrink-0 mt-0.5" />
                 <span>
                   {selectedProperty.location ||
-                    `Ward ${selectedProperty.ward}, ${selectedProperty.streetName || "Avadi"}`}
+                    formatCardLocality(selectedProperty.streetName)}
                 </span>
               </p>
 

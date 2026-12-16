@@ -69,3 +69,122 @@ export const trainFormatRelativeTime = (totalMins: number): string => {
   const mins = totalMins % 60;
   return mins > 0 ? `in ${hours}h ${mins}m` : `in ${hours}h`;
 };
+
+const GENERIC_SEGMENT_RE =
+  /^(?:india|tamil\s*nadu|tn|chennai|avadi\s+corporation|selected\s+location\.*|location\s+unavailable|ward\s*\d+|near\s+avadi)(?:\s*[-–,]?\s*\d{6})?$/i;
+const PLUS_CODE_RE = /^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,4}$/i;
+const DOOR_ONLY_RE = /^(?:no\.?\s*)?\d+(?:[/-][a-z0-9-]+)?$/i;
+
+function parseAddressSegments(raw: string): {
+  segments: string[];
+  sawAvadi: boolean;
+} {
+  const cleaned = raw
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\(\s*Ward\s*\d+\s*\)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) {
+    return { segments: [], sawAvadi: false };
+  }
+
+  const sawAvadi = /\bavadi\b/i.test(cleaned);
+  const rawSegments = cleaned
+    .split(",")
+    .map((part) =>
+      part
+        .replace(/^[:;\-–\s]+/, "")
+        .replace(/\s*[-–]?\s*\b6\d{5}\b\s*$/g, "")
+        .replace(/\bWard\s*\d+\b/gi, "")
+        .replace(/^[:;\-–\s]+|[:;\-–\s]+$/g, "")
+        .trim(),
+    )
+    .filter((part) => {
+      if (!part) return false;
+      if (/^\d{5,6}$/.test(part)) return false;
+      if (PLUS_CODE_RE.test(part)) return false;
+      if (GENERIC_SEGMENT_RE.test(part)) return false;
+      return true;
+    });
+
+  // Deduplicate adjacent or repeated segments (case-insensitive) preserving order
+  const deduped: string[] = [];
+  for (const seg of rawSegments) {
+    if (
+      !deduped.some((existing) => existing.toLowerCase() === seg.toLowerCase())
+    ) {
+      deduped.push(seg);
+    }
+  }
+
+  return { segments: deduped, sawAvadi };
+}
+
+export const formatCardLocality = (
+  ...inputs: Array<string | null | undefined>
+): string => {
+  let sawAvadi = false;
+
+  for (const raw of inputs) {
+    if (typeof raw !== "string") continue;
+    const { segments, sawAvadi: rawSawAvadi } = parseAddressSegments(raw);
+    if (rawSawAvadi) sawAvadi = true;
+
+    const trimmed = [...segments];
+    while (
+      trimmed.length > 1 &&
+      /^(?:avadi|avadi\s+corporation)$/i.test(trimmed[trimmed.length - 1])
+    ) {
+      trimmed.pop();
+    }
+
+    const last = trimmed[trimmed.length - 1];
+    if (last) {
+      if (/^avadi$/i.test(last)) {
+        sawAvadi = true;
+        continue;
+      }
+      return last;
+    }
+  }
+
+  return sawAvadi ? "Avadi" : "Location unavailable";
+};
+
+/**
+ * Formats a concise, clearly readable street + locality stub (e.g. "TNHB Rd, Avadi"
+ * or "Nazar Main Road, JB Estate") by stripping URLs, pincodes, plus codes, and
+ * generic country/state tails while keeping street and locality context intact.
+ */
+export const formatCardStreetStub = (
+  ...inputs: Array<string | null | undefined>
+): string => {
+  let sawAvadi = false;
+
+  for (const raw of inputs) {
+    if (typeof raw !== "string") continue;
+    const { segments, sawAvadi: rawSawAvadi } = parseAddressSegments(raw);
+    if (rawSawAvadi) sawAvadi = true;
+
+    const withoutDoorNoise = segments.filter((seg) => !DOOR_ONLY_RE.test(seg));
+    const list = withoutDoorNoise.length > 0 ? withoutDoorNoise : segments;
+
+    while (
+      list.length > 2 &&
+      /^(?:avadi|avadi\s+corporation)$/i.test(list[list.length - 1])
+    ) {
+      list.pop();
+    }
+
+    if (list.length >= 2) {
+      return `${list[list.length - 2]}, ${list[list.length - 1]}`;
+    }
+
+    if (list.length === 1 && !/^avadi$/i.test(list[0])) {
+      return sawAvadi ? `${list[0]}, Avadi` : list[0];
+    }
+  }
+
+  return sawAvadi ? "Avadi" : "Location unavailable";
+};
