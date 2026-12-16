@@ -104,7 +104,7 @@ export default function GetStartedClient() {
 
   // Step 1 Inline OTP States
   const [otpSent, setOtpSent] = useState(false);
-  const [demoOtp, setDemoOtp] = useState("1234");
+  const [demoOtp, setDemoOtp] = useState("");
   const [otpValues, setOtpValues] = useState(["", "", "", ""]);
   const [resendCountdown, setResendCountdown] = useState(30);
 
@@ -217,16 +217,56 @@ export default function GetStartedClient() {
 
   // --- HANDLERS ---
 
+  const fillOtpDigits = useCallback(
+    (rawDigits: string, startIndex = 0, nextFocusIndex?: number) => {
+      const cleaned = rawDigits.replace(/\D/g, "");
+      const nextOtp =
+        startIndex === 0 && cleaned.length >= 4
+          ? cleaned.slice(0, 4).split("")
+          : (() => {
+              const copy = [...otpValues];
+              for (let i = 0; i < cleaned.length && startIndex + i < 4; i++) {
+                copy[startIndex + i] = cleaned[i];
+              }
+              return copy;
+            })();
+
+      const padded = [0, 1, 2, 3].map((i) => nextOtp[i] || "");
+      const combined = padded.join("");
+
+      setOtpValues(padded);
+      setApiError("");
+      setValueOtp("otp", combined, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+
+      const targetIndex =
+        nextFocusIndex !== undefined
+          ? Math.min(3, Math.max(0, nextFocusIndex))
+          : Math.min(3, startIndex + Math.max(0, cleaned.length - 1));
+      setTimeout(() => {
+        document.getElementById(`otp-${targetIndex}`)?.focus();
+      }, 0);
+    },
+    [otpValues, setValueOtp],
+  );
+
   const handleSendOtp = async (data: StepContactData) => {
+    const normalizedContact = {
+      email: data.email.trim().toLowerCase(),
+      phone: data.phone.trim(),
+    };
+
     setIsSubmitting(true);
     setApiError("");
     try {
       const checkRes = await fetch("/api/auth/check-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify(normalizedContact),
       });
-      const checkResult = await checkRes.json();
+      const checkResult = await checkRes.json().catch(() => ({}));
 
       if (checkRes.ok && checkResult.exists) {
         throw new Error("Email or mobile number is already registered.");
@@ -235,28 +275,32 @@ export default function GetStartedClient() {
       const res = await fetch("/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify(normalizedContact),
       });
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         throw new Error(result.error || "Failed to send verification code.");
       }
 
-      if (result.demoOtp) {
-        setDemoOtp(result.demoOtp);
-      }
-
-      setFormData((prev) => ({ ...prev, ...data }));
+      setDemoOtp(typeof result.demoOtp === "string" ? result.demoOtp : "");
+      setOtpValues(["", "", "", ""]);
+      setValueOtp("email", normalizedContact.email);
+      setValueOtp("otp", "");
+      setFormData((prev) => ({ ...prev, ...normalizedContact }));
       setOtpSent(true);
       setResendCountdown(30);
       try {
-        toast.success(`Verification code sent to ${data.email}`);
+        toast.success(`Verification code sent to ${normalizedContact.email}`);
       } catch {}
     } catch (err: any) {
-      setApiError(err.message || "An unexpected error occurred.");
+      const message =
+        err instanceof TypeError
+          ? "Unable to send verification code. Check your connection and try again."
+          : err?.message || "An unexpected error occurred.";
+      setApiError(message);
       try {
-        toast.error(err.message || "An unexpected error occurred.");
+        toast.error(message);
       } catch {}
     } finally {
       setIsSubmitting(false);
@@ -264,21 +308,70 @@ export default function GetStartedClient() {
   };
 
   const handleOtpChange = (index: number, val: string) => {
-    if (!/^\d*$/.test(val)) return;
-    const newOtp = [...otpValues];
-    newOtp[index] = val;
-    setOtpValues(newOtp);
+    const digitsOnly = val.replace(/\D/g, "");
+    if (!digitsOnly) {
+      const nextOtp = [...otpValues];
+      nextOtp[index] = "";
+      setOtpValues(nextOtp);
+      setApiError("");
+      setValueOtp("otp", nextOtp.join(""), {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      return;
+    }
 
-    const combinedOtp = newOtp.join("");
-    setValueOtp("otp", combinedOtp, {
+    if (digitsOnly.length === 2 && otpValues[index].length === 1) {
+      const typedDigit =
+        digitsOnly[0] === otpValues[index] ? digitsOnly[1] : digitsOnly[0];
+      const nextOtp = [...otpValues];
+      nextOtp[index] = typedDigit;
+      setOtpValues(nextOtp);
+      setApiError("");
+      setValueOtp("otp", nextOtp.join(""), {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      if (index < 3) {
+        document.getElementById(`otp-${index + 1}`)?.focus();
+      }
+      return;
+    }
+
+    if (digitsOnly.length > 1) {
+      fillOtpDigits(
+        digitsOnly,
+        digitsOnly.length >= 4 ? 0 : index,
+        digitsOnly.length >= 4 ? 3 : Math.min(3, index + digitsOnly.length),
+      );
+      return;
+    }
+
+    const nextOtp = [...otpValues];
+    nextOtp[index] = digitsOnly;
+    setOtpValues(nextOtp);
+    setApiError("");
+    setValueOtp("otp", nextOtp.join(""), {
       shouldValidate: true,
       shouldDirty: true,
     });
 
-    if (val && index < 3) {
-      const nextInput = document.getElementById(`otp-${index + 1}`);
-      nextInput?.focus();
+    if (index < 3) {
+      document.getElementById(`otp-${index + 1}`)?.focus();
     }
+  };
+
+  const handleOtpPaste = (
+    index: number,
+    e: React.ClipboardEvent<HTMLInputElement>,
+  ) => {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "");
+    if (!pasted) return;
+    e.preventDefault();
+    const startIdx = pasted.length >= 4 ? 0 : index;
+    const focusIdx =
+      pasted.length >= 4 ? 3 : Math.min(3, startIdx + pasted.length - 1);
+    fillOtpDigits(pasted.slice(0, 4), startIdx, focusIdx);
   };
 
   const handleOtpKeyDown = (
@@ -286,27 +379,63 @@ export default function GetStartedClient() {
     e: React.KeyboardEvent<HTMLInputElement>,
   ) => {
     if (e.key === "Backspace" && !otpValues[index] && index > 0) {
-      const prevInput = document.getElementById(`otp-${index - 1}`);
-      prevInput?.focus();
+      e.preventDefault();
+      const nextOtp = [...otpValues];
+      nextOtp[index - 1] = "";
+      setOtpValues(nextOtp);
+      setValueOtp("otp", nextOtp.join(""), {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      document.getElementById(`otp-${index - 1}`)?.focus();
+    } else if (e.key === "ArrowLeft" && index > 0) {
+      document.getElementById(`otp-${index - 1}`)?.focus();
+    } else if (e.key === "ArrowRight" && index < 3) {
+      document.getElementById(`otp-${index + 1}`)?.focus();
     }
   };
 
   const handleResendOtp = async () => {
-    const contactData = getValuesContact();
-    if (!contactData.email || !contactData.phone) return;
+    if (resendCountdown > 0 || isSubmitting) return;
+    const rawContact = getValuesContact();
+    const contactPayload = {
+      email: (rawContact.email || formData.email || "").trim().toLowerCase(),
+      phone: (rawContact.phone || formData.phone || "").trim(),
+    };
+    if (!contactPayload.email || !contactPayload.phone) return;
+
     setIsSubmitting(true);
     setApiError("");
     try {
       const res = await fetch("/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(contactData),
+        body: JSON.stringify(contactPayload),
       });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || "Failed to resend code.");
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(result.error || "Failed to resend verification code.");
+      }
+
+      setDemoOtp(typeof result.demoOtp === "string" ? result.demoOtp : "");
+      setOtpValues(["", "", "", ""]);
+      setValueOtp("otp", "");
       setResendCountdown(30);
+      setTimeout(() => {
+        document.getElementById("otp-0")?.focus();
+      }, 0);
+      try {
+        toast.success(`New verification code sent to ${contactPayload.email}`);
+      } catch {}
     } catch (err: any) {
-      setApiError(err.message || "Failed to resend code.");
+      const message =
+        err instanceof TypeError
+          ? "Unable to resend your code. Check your connection and try again."
+          : err?.message || "Failed to resend code.";
+      setApiError(message);
+      try {
+        toast.error(message);
+      } catch {}
     } finally {
       setIsSubmitting(false);
     }
@@ -830,43 +959,69 @@ export default function GetStartedClient() {
                     onSubmit={async (e) => {
                       e.preventDefault();
                       const code = otpValues.join("");
-                      if (code.length !== 4) return;
+                      if (!/^\d{4}$/.test(code)) return;
+
+                      const rawContact = getValuesContact();
+                      const normalizedEmail = (
+                        rawContact.email ||
+                        formData.email ||
+                        ""
+                      )
+                        .trim()
+                        .toLowerCase();
+                      const normalizedPhone = (
+                        rawContact.phone ||
+                        formData.phone ||
+                        ""
+                      ).trim();
 
                       setIsSubmitting(true);
                       setApiError("");
                       try {
-                        const contactData = getValuesContact();
                         const res = await fetch("/api/auth/verify-otp", {
                           method: "POST",
                           headers: { "Content-Type": "application/json" },
                           body: JSON.stringify({
-                            email: contactData.email,
+                            email: normalizedEmail,
                             otp: code,
                           }),
                         });
-                        const result = await res.json();
 
-                        if (!res.ok) {
-                          throw new Error(
-                            result.error || "Invalid verification code.",
-                          );
+                        let result: { error?: string } = {};
+                        try {
+                          result = await res.json();
+                        } catch {
+                          result = {};
                         }
 
-                        setFormData((prev) => ({ ...prev, ...contactData }));
+                        if (!res.ok) {
+                          const errMsg =
+                            result.error ||
+                            (res.status >= 500
+                              ? "Unable to verify your code right now. Please try again."
+                              : "Invalid verification code. Please try again.");
+                          setApiError(errMsg);
+                          try {
+                            toast.error(errMsg);
+                          } catch {}
+                          return;
+                        }
+
+                        setFormData((prev) => ({
+                          ...prev,
+                          email: normalizedEmail,
+                          phone: normalizedPhone,
+                        }));
                         setStep("personal");
                         try {
                           toast.success("Verification successful");
                         } catch {}
-                      } catch (err: any) {
-                        setApiError(
-                          err.message ||
-                            "Verification failed. Please try again.",
-                        );
+                      } catch {
+                        const netMsg =
+                          "Unable to verify your code. Check your connection and try again.";
+                        setApiError(netMsg);
                         try {
-                          toast.error(
-                            err.message ||
-                              "Verification failed. Please try again.",
-                          );
+                          toast.error(netMsg);
                         } catch {}
                       } finally {
                         setIsSubmitting(false);
@@ -874,21 +1029,20 @@ export default function GetStartedClient() {
                     }}
                     className="space-y-6 animate-in fade-in zoom-in-95 duration-200"
                   >
-                    <div className="p-3.5 bg-blue-500/10 border border-blue-500/20 rounded-2xl flex items-center justify-between px-4">
-                      <span className="text-xs text-blue-600 dark:text-blue-400 font-bold">
-                        Demo Dev Code:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const digits = demoOtp.split("");
-                          setOtpValues(digits);
-                        }}
-                        className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-xs font-black tracking-widest transition shadow-sm cursor-pointer"
-                      >
-                        {demoOtp} (Click to Fill)
-                      </button>
-                    </div>
+                    {demoOtp && (
+                      <div className="p-3.5 bg-blue-500/10 border border-blue-500/20 rounded-2xl flex items-center justify-between px-4">
+                        <span className="text-xs text-blue-600 dark:text-blue-400 font-bold">
+                          Demo Dev Code:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => fillOtpDigits(demoOtp, 0, 3)}
+                          className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-xs font-black tracking-widest transition shadow-sm cursor-pointer"
+                        >
+                          {demoOtp} (Click to Fill)
+                        </button>
+                      </div>
+                    )}
 
                     <div className="space-y-4">
                       <div className="flex justify-center space-x-3 sm:space-x-4 mt-2">
@@ -897,11 +1051,14 @@ export default function GetStartedClient() {
                             key={index}
                             id={`otp-${index}`}
                             type="text"
-                            maxLength={1}
+                            inputMode="numeric"
+                            autoComplete={index === 0 ? "one-time-code" : "off"}
+                            maxLength={index === 0 ? 4 : 1}
                             value={otpValues[index]}
                             onChange={(e) =>
                               handleOtpChange(index, e.target.value)
                             }
+                            onPaste={(e) => handleOtpPaste(index, e)}
                             onKeyDown={(e) => handleOtpKeyDown(index, e)}
                             className="w-13 h-13 sm:w-14 sm:h-14 text-center text-xl font-extrabold rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-primary focus:outline-none transition shadow-xs"
                           />
@@ -935,7 +1092,12 @@ export default function GetStartedClient() {
                       <button
                         type="button"
                         disabled={isSubmitting}
-                        onClick={() => setOtpSent(false)}
+                        onClick={() => {
+                          setOtpSent(false);
+                          setOtpValues(["", "", "", ""]);
+                          setValueOtp("otp", "");
+                          setApiError("");
+                        }}
                         className="h-13 px-5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 rounded-2xl font-bold transition text-sm flex items-center justify-center cursor-pointer"
                         title="Change details"
                       >
