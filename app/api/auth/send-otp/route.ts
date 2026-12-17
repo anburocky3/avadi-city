@@ -82,7 +82,7 @@ export async function POST(req: Request) {
     ]);
     resetOtpAttempts(email);
 
-    if (devOtpActive) {
+    if (process.env.NODE_ENV !== "production" && devOtpActive) {
       console.log(`[DEV ONLY] OTP for ${email} (${phone}): ${otp}`);
     }
 
