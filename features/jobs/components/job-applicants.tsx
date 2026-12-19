@@ -232,7 +232,7 @@ export default function ApplicantsClient({
   };
 
   return (
-    <div className="p-4 md:p-6 max-w-4xl mx-auto md:max-w-full space-y-6 pb-28 md:pb-16">
+    <div className="p-4 md:p-6 max-w-4xl mx-auto md:max-w-full space-y-6">
       {/* Top Navigation & Breadcrumb */}
       <div className="flex items-center justify-between">
         <Link

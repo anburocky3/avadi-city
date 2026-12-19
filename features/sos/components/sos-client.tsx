@@ -283,7 +283,7 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
   };
 
   return (
-    <div className="relative p-4 sm:p-6 max-w-2xl mx-auto space-y-6 mb-16 overflow-hidden">
+    <div className="relative p-4 sm:p-6 max-w-2xl mx-auto space-y-6 overflow-hidden">
       {/* Dynamic Vibrant Ambient Lights & Glows */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-80 bg-linear-to-b from-rose-500/25 via-amber-500/20 to-transparent blur-3xl pointer-events-none rounded-full -z-10" />
       <div className="absolute top-36 -left-20 w-72 h-72 bg-blue-500/20 blur-3xl pointer-events-none rounded-full -z-10" />

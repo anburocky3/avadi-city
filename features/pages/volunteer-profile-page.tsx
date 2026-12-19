@@ -61,7 +61,7 @@ export default function VolunteerProfilePage() {
   }, [authUser?.id, authUser?.phone, authUser?.name]);
 
   return (
-    <div className="min-h-screen bg-slate-50/60 dark:bg-slate-950 py-6 px-4 sm:px-6">
+    <div className="bg-slate-50/60 dark:bg-slate-950 py-6 px-4 sm:px-6">
       <div className="max-w-2xl mx-auto space-y-6">
         {/* Top Breadcrumb Navigation & Title Header (Shown only when viewing profile card) */}
         {volunteerRecord && !isEditing && (

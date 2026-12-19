@@ -146,9 +146,7 @@ export default function ForgotPasswordClient() {
 
       // Store resetToken which cryptographically holds the pending password hash
       setResetToken(result.resetToken || "");
-      if (result.demoOtp) {
-        setDemoOtp(result.demoOtp);
-      }
+      setDemoOtp(result.demoOtp ? String(result.demoOtp) : "");
 
       setOtpValues(["", "", "", ""]);
       setResendCountdown(30);
@@ -187,7 +185,8 @@ export default function ForgotPasswordClient() {
       if (!res.ok) {
         throw new Error(result.error || "Failed to resend code.");
       }
-      if (result.demoOtp) setDemoOtp(result.demoOtp);
+      setDemoOtp(result.demoOtp ? String(result.demoOtp) : "");
+      setOtpValues(["", "", "", ""]);
       setResendCountdown(30);
       try {
         toast.success("Verification code resent.");
@@ -205,15 +204,49 @@ export default function ForgotPasswordClient() {
   };
 
   const handleOtpChange = (index: number, val: string) => {
-    if (!/^\d*$/.test(val)) return;
-    const newOtp = [...otpValues];
-    newOtp[index] = val;
-    setOtpValues(newOtp);
+    const digitsOnly = val.replace(/\D/g, "");
+    if (!digitsOnly) {
+      const newOtp = [...otpValues];
+      newOtp[index] = "";
+      setOtpValues(newOtp);
+      setApiError("");
+      return;
+    }
 
-    if (val && index < 3) {
+    if (digitsOnly.length >= 4) {
+      const filled = digitsOnly.slice(0, 4).split("");
+      setOtpValues(filled);
+      setApiError("");
+      document.getElementById("fp-otp-3")?.focus();
+      return;
+    }
+
+    const digit =
+      digitsOnly.length === 2 && otpValues[index].length === 1
+        ? digitsOnly[0] === otpValues[index]
+          ? digitsOnly[1]
+          : digitsOnly[0]
+        : digitsOnly[0];
+    const newOtp = [...otpValues];
+    newOtp[index] = digit;
+    setOtpValues(newOtp);
+    setApiError("");
+
+    if (index < 3) {
       const nextInput = document.getElementById(`fp-otp-${index + 1}`);
       nextInput?.focus();
     }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 4);
+    if (!pasted) return;
+    e.preventDefault();
+    const padded = [0, 1, 2, 3].map((i) => pasted[i] || "");
+    setOtpValues(padded);
+    setApiError("");
+    const focusIdx = Math.min(3, Math.max(0, pasted.length - 1));
+    document.getElementById(`fp-otp-${focusIdx}`)?.focus();
   };
 
   const handleOtpKeyDown = (
@@ -637,7 +670,10 @@ export default function ForgotPasswordClient() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setOtpValues(demoOtp.split(""))}
+                        onClick={() => {
+                          setOtpValues(demoOtp.slice(0, 4).split(""));
+                          setApiError("");
+                        }}
                         className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-xs font-black tracking-widest transition shadow-sm cursor-pointer"
                       >
                         {demoOtp} (Click to Fill)
@@ -652,11 +688,14 @@ export default function ForgotPasswordClient() {
                           key={index}
                           id={`fp-otp-${index}`}
                           type="text"
-                          maxLength={1}
+                          inputMode="numeric"
+                          autoComplete={index === 0 ? "one-time-code" : "off"}
+                          maxLength={index === 0 ? 4 : 1}
                           value={otpValues[index]}
                           onChange={(e) =>
                             handleOtpChange(index, e.target.value)
                           }
+                          onPaste={handleOtpPaste}
                           onKeyDown={(e) => handleOtpKeyDown(index, e)}
                           className="w-13 h-13 sm:w-14 sm:h-14 text-center text-xl font-extrabold rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-primary focus:outline-none transition shadow-xs"
                         />

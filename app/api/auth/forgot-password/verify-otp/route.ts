@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { forgotPasswordOtpSchema } from "@/lib/validations/auth";
 import { prisma } from "@/lib/prisma";
-import { verifyPendingResetToken } from "@/lib/auth";
+import {
+  recordFailedOtpAttempt,
+  resetOtpAttempts,
+  verifyPendingResetToken,
+} from "@/lib/auth";
 import { parseJsonBody } from "@/lib/api-utils";
 
 export async function POST(req: Request) {
@@ -23,7 +27,8 @@ export async function POST(req: Request) {
     }
 
     const email = validation.data.email.trim().toLowerCase();
-    const { otp, resetToken } = validation.data;
+    const otp = validation.data.otp.trim();
+    const { resetToken } = validation.data;
 
     // Verify pending reset session token (issued by /api/auth/forgot-password)
     const payload = await verifyPendingResetToken(resetToken);
@@ -38,11 +43,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const tokenRecord = await prisma.verificationToken.findUnique({
-      where: { email_otp: { email, otp } },
+    const tokenRecord = await prisma.verificationToken.findFirst({
+      where: { email },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, otp: true, expiresAt: true },
     });
 
-    // SECTION 3.B: Incorrect OTP
     if (!tokenRecord) {
       return NextResponse.json(
         {
@@ -56,7 +62,8 @@ export async function POST(req: Request) {
 
     // SECTION 3.C: Expired OTP
     if (new Date() > tokenRecord.expiresAt) {
-      await prisma.verificationToken.delete({ where: { id: tokenRecord.id } });
+      await prisma.verificationToken.deleteMany({ where: { email } });
+      resetOtpAttempts(email);
       return NextResponse.json(
         {
           error: "EXPIRED_OTP",
@@ -67,8 +74,34 @@ export async function POST(req: Request) {
       );
     }
 
-    // Consume single-use OTP
-    await prisma.verificationToken.delete({ where: { id: tokenRecord.id } });
+    // SECTION 3.B: Incorrect OTP
+    if (tokenRecord.otp !== otp) {
+      const { locked } = recordFailedOtpAttempt(email);
+      if (locked) {
+        await prisma.verificationToken.deleteMany({ where: { email } });
+        resetOtpAttempts(email);
+        return NextResponse.json(
+          {
+            error: "TOO_MANY_ATTEMPTS",
+            message: "Too many incorrect attempts. Please request a fresh verification code.",
+            code: "TOO_MANY_ATTEMPTS",
+          },
+          { status: 429 },
+        );
+      }
+      return NextResponse.json(
+        {
+          error: "INCORRECT_OTP",
+          message: "🚫 That OTP missed the target! Check the code and try again.",
+          code: "INCORRECT_OTP",
+        },
+        { status: 400 },
+      );
+    }
+
+    // Consume all single-use OTPs for this email
+    await prisma.verificationToken.deleteMany({ where: { email } });
+    resetOtpAttempts(email);
 
     // SECTION 2 STEP 4: Only update user password AFTER successful OTP verification
     if (payload.pendingPasswordHash) {

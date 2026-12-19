@@ -113,16 +113,16 @@ export default function WeatherOverlay({
       )}
 
       {[143, 248, 260].includes(code) && (
-        <div className="absolute top-0 right-0 w-1/2 h-full pointer-events-none">
+        <div className="absolute top-0 right-0 w-1/2 h-full pointer-events-none overflow-hidden">
           <motion.div
             animate={{ x: [-20, 20, -20] }}
             transition={{ repeat: Infinity, duration: 8, ease: "easeInOut" }}
-            className="absolute top-0 right-0 w-full h-full bg-slate-300/30 dark:bg-slate-500/20 blur-2xl"
+            className="absolute -top-6 -right-6 w-48 h-48 rounded-full bg-slate-300/25 dark:bg-slate-400/10 blur-3xl"
           />
           <motion.div
             animate={{ x: [20, -20, 20] }}
             transition={{ repeat: Infinity, duration: 12, ease: "easeInOut" }}
-            className="absolute bottom-0 right-10 w-3/4 h-3/4 bg-slate-200/20 dark:bg-slate-600/20 blur-3xl"
+            className="absolute -bottom-6 right-8 w-44 h-44 rounded-full bg-slate-200/20 dark:bg-slate-500/10 blur-3xl"
           />
         </div>
       )}

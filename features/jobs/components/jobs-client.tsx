@@ -377,7 +377,7 @@ export const JobsClient: React.FC<JobsClientProps> = ({
   };
 
   return (
-    <div className="p-4 md:p-6 max-w-2xl mx-auto md:max-w-full space-y-6 pb-24 md:pb-8 relative">
+    <div className="p-4 md:p-6 max-w-2xl mx-auto md:max-w-full space-y-6 relative">
       {/* Title Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>

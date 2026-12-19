@@ -310,7 +310,7 @@ export const JobApplyClient: React.FC<JobApplyClientProps> = ({
   // Duplicate Application Screen (Requirement 14)
   if (alreadyAppliedMessage) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-12 px-4 transition-colors">
+      <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-8 sm:py-12 px-4 transition-colors">
         <div className="max-w-xl mx-auto md:max-w-full">
           <div className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-4xl border border-slate-200/90 dark:border-slate-800 shadow-2xl p-6 sm:p-10 text-center space-y-6">
             <div className="w-20 h-20 mx-auto rounded-3xl bg-amber-500/10 text-amber-500 flex items-center justify-center ring-8 ring-amber-500/5">
@@ -354,7 +354,7 @@ export const JobApplyClient: React.FC<JobApplyClientProps> = ({
   // ==========================================
   if (isSubmittedSuccess) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-12 px-4 transition-colors">
+      <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-8 sm:py-12 px-4 transition-colors">
         <div className="max-w-xl mx-auto">
           <div className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-4xl border border-slate-200/90 dark:border-slate-800 shadow-2xl p-6 sm:p-10 text-center space-y-6">
             {/* Animated Success Badge */}
@@ -447,7 +447,7 @@ export const JobApplyClient: React.FC<JobApplyClientProps> = ({
   return (
     <div
       ref={formTopRef}
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 transition-colors"
+      className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-4 md:pb-6 transition-colors"
     >
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-xs">

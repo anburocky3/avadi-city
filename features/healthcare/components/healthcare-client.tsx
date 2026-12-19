@@ -597,7 +597,7 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
   }, [filteredFacilities, userCoords]);
 
   return (
-    <div className="p-4 md:p-6 max-w-4xl mx-auto md:max-w-full space-y-6 pb-28 sm:pb-32">
+    <div className="p-4 md:p-6 max-w-4xl mx-auto md:max-w-full space-y-6">
       {/* Title Header */}
       <div className="flex items-center justify-between gap-3">
         <div>

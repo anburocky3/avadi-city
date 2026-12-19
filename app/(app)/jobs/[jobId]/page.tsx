@@ -111,7 +111,7 @@ export default async function JobDetailPage({ params }: PageProps) {
   }
 
   return (
-    <div className="p-4 md:p-6 max-w-3xl mx-auto md:max-w-full space-y-6 pb-24">
+    <div className="p-4 md:p-6 max-w-3xl mx-auto md:max-w-full space-y-6">
       {/* Back button */}
       <div>
         <Link

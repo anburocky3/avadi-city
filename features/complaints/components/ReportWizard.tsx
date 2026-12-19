@@ -1090,35 +1090,40 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
                     </p>
                   )}
                   {/* Auto-selected Ward indicator badge */}
-                  <div className="flex items-center justify-between px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
-                      <Building2 size={15} className="text-primary" />
-                      <span className="font-bold">Assigned Ward:</span>
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 w-full max-w-full min-w-0 overflow-hidden px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400 shrink-0">
+                      <Building2 size={15} className="text-primary shrink-0" />
+                      <span className="font-bold whitespace-nowrap">
+                        Assigned Ward:
+                      </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {wardVerified ? (
-                        <>
-                          <span className="font-black text-slate-900 dark:text-white">
+                    {wardVerified ? (
+                      <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-0.5 min-w-0 flex-1 sm:flex-initial">
+                          <span className="font-black text-slate-900 dark:text-white whitespace-nowrap shrink-0">
                             Ward {activeWard.id}
                           </span>
                           {activeWard.name && (
                             <>
-                              <span className="text-slate-400">·</span>
-                              <span className="text-slate-600 dark:text-slate-300 font-semibold truncate max-w-44">
+                              <span className="text-slate-400 shrink-0">·</span>
+                              <span
+                                title={activeWard.name}
+                                className="text-slate-600 dark:text-slate-300 font-semibold min-w-0 break-words sm:truncate"
+                              >
                                 {activeWard.name}
                               </span>
                             </>
                           )}
-                          <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                            Auto-Selected
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                          Ward Unverified
+                        </div>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 whitespace-nowrap shrink-0">
+                          Auto-Selected
                         </span>
-                      )}
-                    </div>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 whitespace-nowrap shrink-0">
+                        Ward Unverified
+                      </span>
+                    )}
                   </div>
                 </div>
 
