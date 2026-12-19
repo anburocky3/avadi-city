@@ -651,7 +651,7 @@ export default function FeedCreate() {
   const firstName = authUser?.name?.split(" ")[0] || "there";
 
   return (
-    <div className="p-3 sm:p-6 md:p-8 max-w-2xl mx-auto space-y-4 pb-24">
+    <div className="p-3 sm:p-6 md:p-8 max-w-2xl mx-auto space-y-4">
       {/* 1. Header: New post title on left, X button on right */}
       <div className="flex items-center justify-between pb-1">
         <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">

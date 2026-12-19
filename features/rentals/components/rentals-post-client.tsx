@@ -1506,7 +1506,7 @@ export function RentalsPostClient() {
   // If already successfully submitted
   if (postSubmitted) {
     return (
-      <div className="min-h-screen py-10 px-4 max-w-xl mx-auto md:max-w-full">
+      <div className="py-6 px-4 max-w-xl mx-auto md:max-w-full">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 text-center space-y-5 shadow-xl">
           <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center mx-auto ring-8 ring-emerald-500/5">
             <CheckCircle2 size={36} />
@@ -1589,7 +1589,7 @@ export function RentalsPostClient() {
   return (
     <div
       ref={topRef}
-      className="min-h-screen pb-28 pt-2 sm:pt-4 px-3 sm:px-6 max-w-3xl mx-auto md:max-w-full space-y-5"
+      className="pt-2 sm:pt-4 px-3 sm:px-6 pb-4 sm:pb-6 max-w-3xl mx-auto md:max-w-full space-y-5"
     >
       {/* Top Header */}
       <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800">

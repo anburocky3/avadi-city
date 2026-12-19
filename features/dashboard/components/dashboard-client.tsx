@@ -139,7 +139,7 @@ export const DashboardClient: React.FC = () => {
   return (
     <div className="p-4 md:p-6 max-w-4xl lg:max-w-full mx-auto space-y-6">
       {/* 1. Greeting Hero Card with Integrated Civic Status, Refresh & Weather Overlay */}
-      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 border-l-4 border-l-orange-500 bg-linear-to-r from-orange-500/5 via-teal-500/5 to-transparent p-4 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all">
+      <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/80 border-l-4 border-l-orange-500 dark:border-l-orange-500 bg-linear-to-r from-orange-500/5 via-teal-500/5 to-transparent dark:from-orange-500/10 dark:via-slate-900/40 dark:to-transparent p-4 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all">
         {/* Animated Background Overlay */}
         <WeatherOverlay
           weather={weather}
@@ -152,8 +152,8 @@ export const DashboardClient: React.FC = () => {
         {/* Foreground Content */}
         <div className="relative z-10 space-y-2 flex-1">
           <div className="flex items-center justify-between sm:justify-start gap-2">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-linear-to-r from-orange-500/15 via-amber-500/10 to-teal-500/10 border border-orange-500/25 shadow-xs">
-              <span className="bg-linear-to-r from-orange-600 to-amber-600 bg-clip-text text-transparent font-black text-[10px] sm:text-xs uppercase tracking-widest">
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-linear-to-r from-orange-500/15 via-amber-500/10 to-teal-500/10 dark:from-orange-500/20 dark:via-amber-500/15 dark:to-teal-500/10 border border-orange-500/30 dark:border-orange-400/40 shadow-xs">
+              <span className="bg-linear-to-r from-orange-600 to-amber-600 dark:from-orange-400 dark:to-amber-300 bg-clip-text text-transparent font-black text-[10px] sm:text-xs uppercase tracking-widest">
                 {locale === "ta" ? "நல்வரவு" : "WELCOME BACK"}
               </span>
             </span>
@@ -162,7 +162,7 @@ export const DashboardClient: React.FC = () => {
               type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
-              className="sm:hidden p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors relative z-20"
+              className="sm:hidden p-1.5 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white transition-colors relative z-20"
               aria-label="Refresh dashboard data"
             >
               <RefreshCw
@@ -191,8 +191,8 @@ export const DashboardClient: React.FC = () => {
             <span className="text-slate-700 dark:text-slate-200 font-extrabold">
               {locale === "ta" ? "ஆவடி, தமிழ்நாடு" : "Avadi, TN"}
             </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="text-slate-600 dark:text-slate-300">
+            <span className="text-slate-400 dark:text-slate-500">•</span>
+            <span className="text-slate-700 dark:text-slate-200">
               {t("ward")} {activeWard.id} – {activeWard.name}
             </span>
           </div>
@@ -201,7 +201,7 @@ export const DashboardClient: React.FC = () => {
           <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-bold">
             <Link
               href="/complaints"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-orange-500/10 hover:text-orange-600 dark:hover:text-orange-400 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 hover:bg-orange-500/10 hover:text-orange-600 dark:hover:text-orange-400 hover:border-orange-500/30 transition-colors"
             >
               <span
                 className={`w-2 h-2 rounded-full ${openComplaintsCount > 0 ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`}
@@ -211,12 +211,14 @@ export const DashboardClient: React.FC = () => {
 
             <Link
               href="/notifications"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/30 transition-colors"
             >
               <Bell
                 size={12}
                 className={
-                  totalAlertsCount > 0 ? "text-rose-500" : "text-slate-400"
+                  totalAlertsCount > 0
+                    ? "text-rose-500 dark:text-rose-400"
+                    : "text-slate-500 dark:text-slate-300"
                 }
               />
               <span>{totalAlertsCount} Ward Alerts</span>
@@ -231,13 +233,13 @@ export const DashboardClient: React.FC = () => {
             trackEvent("weather_details_opened");
           }}
           title="Click to view 24-hour weather forecast"
-          className="relative z-20 flex items-center gap-4 self-stretch sm:self-auto border-t sm:border-t-0 sm:border-l border-slate-200/70 dark:border-slate-800 pt-3 sm:pt-0 sm:pl-6 justify-between sm:justify-end w-full sm:w-auto cursor-pointer group hover:bg-slate-50/50 dark:hover:bg-slate-800/30 rounded-2xl sm:-mr-2 sm:pr-2 transition-all p-2 -mx-2"
+          className="relative z-20 flex items-center gap-4 self-stretch sm:self-auto border-t sm:border-t-0 sm:border-l border-slate-200/80 dark:border-slate-700/70 pt-3 sm:pt-0 sm:pl-6 justify-between sm:justify-end w-full sm:w-auto cursor-pointer group hover:bg-slate-50/50 dark:hover:bg-slate-800/40 rounded-2xl sm:-mr-2 sm:pr-2 transition-all p-2 -mx-2"
         >
           <div className="flex flex-col items-start sm:items-end justify-center text-left sm:text-right group-hover:scale-[1.02] transition-transform">
             <span className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight drop-shadow-sm">
               {weather ? weather.temp : "--"}°C
             </span>
-            <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500 dark:text-slate-400 sm:mt-0.5 max-w-37.5 truncate">
+            <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-600 dark:text-slate-300 sm:mt-0.5 max-w-37.5 truncate">
               {weather
                 ? `${weather.desc}${weather.isHumid ? " • HUMID" : ""}`
                 : "LOADING..."}
@@ -251,7 +253,7 @@ export const DashboardClient: React.FC = () => {
               handleRefresh();
             }}
             disabled={isRefreshing}
-            className="hidden sm:flex items-center justify-center p-2.5 rounded-xl bg-slate-100/50 dark:bg-slate-800/50 backdrop-blur-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-xs"
+            className="hidden sm:flex items-center justify-center p-2.5 rounded-xl border border-slate-200/70 dark:border-slate-700/70 bg-slate-100/70 dark:bg-slate-800/80 backdrop-blur-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-xs"
             title="Refresh feed"
           >
             <RefreshCw

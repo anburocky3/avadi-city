@@ -215,7 +215,7 @@ export default function ComplaintsOverviewClient() {
         </div>
 
         {/* Quick Links Section */}
-        <div className="space-y-3 pt-2 mb-10">
+        <div className="space-y-3 pt-2">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center">
               <LinkIcon size={18} className="text-primary mr-2" />

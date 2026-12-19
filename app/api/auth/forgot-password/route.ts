@@ -5,7 +5,11 @@ import {
 } from "@/lib/validations/auth";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { signPendingResetToken } from "@/lib/auth";
+import {
+  isDevOtpEnabled,
+  resetOtpAttempts,
+  signPendingResetToken,
+} from "@/lib/auth";
 import { parseJsonBody } from "@/lib/api-utils";
 
 export async function POST(req: Request) {
@@ -26,9 +30,9 @@ export async function POST(req: Request) {
       }
 
       const email = emailValidation.data.email.trim().toLowerCase();
-      const isDevMode = process.env.NODE_ENV !== "production";
+      const devOtpActive = isDevOtpEnabled();
 
-      const otp = isDevMode
+      const otp = devOtpActive
         ? "1234"
         : Math.floor(1000 + Math.random() * 9000).toString();
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -39,14 +43,17 @@ export async function POST(req: Request) {
           data: { email, otp, expiresAt },
         }),
       ]);
+      resetOtpAttempts(email);
 
-      console.log(`[DEV ONLY] Resent Password reset OTP for ${email}: ${otp}`);
+      if (process.env.NODE_ENV !== "production" && devOtpActive) {
+        console.log(`[DEV ONLY] Resent Password reset OTP for ${email}: ${otp}`);
+      }
 
       return NextResponse.json(
         {
           success: true,
           message: "Verification code resent.",
-          demoOtp: isDevMode ? otp : undefined,
+          demoOtp: devOtpActive ? otp : undefined,
         },
         { status: 200 },
       );
@@ -89,9 +96,9 @@ export async function POST(req: Request) {
       // Hash the pending new password (never stored permanently until OTP verification)
       const pendingPasswordHash = await bcrypt.hash(password, 10);
 
-      const isDevMode = process.env.NODE_ENV !== "production";
+      const devOtpActive = isDevOtpEnabled();
 
-      const otp = isDevMode
+      const otp = devOtpActive
         ? "1234"
         : Math.floor(1000 + Math.random() * 9000).toString();
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -102,8 +109,11 @@ export async function POST(req: Request) {
           data: { email, otp, expiresAt },
         }),
       ]);
+      resetOtpAttempts(email);
 
-      console.log(`[DEV ONLY] Password reset OTP for ${email}: ${otp}`);
+      if (process.env.NODE_ENV !== "production" && devOtpActive) {
+        console.log(`[DEV ONLY] Password reset OTP for ${email}: ${otp}`);
+      }
 
       // Encode email & pendingPasswordHash in a pending reset token (only valid at /verify-otp)
       const resetToken = await signPendingResetToken(email, pendingPasswordHash);
@@ -113,7 +123,7 @@ export async function POST(req: Request) {
           success: true,
           message: "Verification code sent.",
           resetToken,
-          demoOtp: isDevMode ? otp : undefined,
+          demoOtp: devOtpActive ? otp : undefined,
         },
         { status: 200 },
       );

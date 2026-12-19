@@ -1107,7 +1107,7 @@ export default function JobCreateClient() {
   return (
     <div
       ref={wizardTopRef}
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-28 md:pb-20 transition-colors"
+      className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-4 md:pb-6 transition-colors"
     >
       {/* Top Header Sticky Bar */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-xs">

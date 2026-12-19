@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function DashboardPage() {
   return (
-    <main className="min-h-screen bg-slate-50 dark:bg-slate-950 pb-20 md:pb-6">
+    <main className="bg-slate-50 dark:bg-slate-950">
       <DashboardClient />
     </main>
   );

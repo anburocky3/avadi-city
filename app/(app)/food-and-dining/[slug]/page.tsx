@@ -82,7 +82,7 @@ export default async function FoodDetailPage({ params }: PageProps) {
 
   if (hasError) {
     return (
-      <div className="p-4 md:p-6 max-w-lg mx-auto text-center space-y-4 pt-16 pb-24">
+      <div className="p-4 md:p-6 max-w-lg mx-auto text-center space-y-4 pt-12">
         <div className="w-16 h-16 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-500 mx-auto flex items-center justify-center">
           <Utensils size={32} />
         </div>
@@ -107,7 +107,7 @@ export default async function FoodDetailPage({ params }: PageProps) {
 
   if (!spot) {
     return (
-      <div className="p-4 md:p-6 max-w-lg mx-auto text-center space-y-4 pt-16 pb-24">
+      <div className="p-4 md:p-6 max-w-lg mx-auto text-center space-y-4 pt-12">
         <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 mx-auto flex items-center justify-center">
           <Utensils size={32} />
         </div>

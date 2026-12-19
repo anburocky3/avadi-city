@@ -7,7 +7,7 @@ export default function ReportStandalonePageClient() {
   const router = useRouter();
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4">
+    <div className="bg-slate-50 dark:bg-slate-950 p-4">
       {/* 
         The ReportWizard uses your shared Modal component which 
         will auto-center itself beautifully on this standalone page.

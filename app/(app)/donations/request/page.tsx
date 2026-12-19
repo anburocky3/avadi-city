@@ -18,7 +18,7 @@ export default function DonationRequestPage() {
         </div>
       }
     >
-      <div className="p-3 sm:p-6 max-w-2xl mx-auto md:max-w-full pb-28 pt-2 sm:pt-4">
+      <div className="p-3 sm:p-6 max-w-2xl mx-auto md:max-w-full pt-2 sm:pt-4">
         <DonationRequestClient />
       </div>
     </Suspense>
