@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, ChangeEvent, SubmitEvent } from "react";
+import React, { useState, useMemo, useRef, ChangeEvent, SubmitEvent } from "react";
 import Image from "next/image";
 import {
   Heart,
@@ -26,6 +26,9 @@ import {
   Lock,
   Zap,
   Phone,
+  ChevronRight,
+  TrendingUp,
+  Clock,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import useToast from "@/hooks/useToast";
@@ -177,6 +180,7 @@ export const FeedList: React.FC = () => {
 
   // --- STATES ---
   const [feedMode, setFeedMode] = useState<FeedMode>("all-avadi");
+  const [sortBy, setSortBy] = useState<"latest" | "popular">("latest");
   const [selectedFeed, setSelectedFeed] = useState<Feed | null>(null);
 
   // Create / Edit Modal State
@@ -205,10 +209,21 @@ export const FeedList: React.FC = () => {
 
   // Comment State
   const [commentText, setCommentText] = useState<string>("");
+  const [isCommentSubmitting, setIsCommentSubmitting] = useState<boolean>(false);
+  const commentLockRef = useRef<boolean>(false);
   const [copiedFeedId, setCopiedFeedId] = useState<string | number | null>(
     null,
   );
   const [visibleCount, setVisibleCount] = useState<number>(6);
+
+  const activeSelectedFeed = useMemo(() => {
+    if (!selectedFeed) return null;
+    return (
+      (feeds as Feed[]).find(
+        (f) => String(f.id) === String(selectedFeed.id),
+      ) ?? selectedFeed
+    );
+  }, [selectedFeed, feeds]);
 
   // --- HELPERS ---
   const getRelativeTime = (timestamp?: string): string => {
@@ -375,9 +390,106 @@ export const FeedList: React.FC = () => {
     return list;
   }, [feeds, feedMode, activeWard.id]);
 
+  const getFeedWardNumber = (feed: Feed): number | null => {
+    const directWard = Number(feed.ward);
+    if (Number.isInteger(directWard) && directWard >= 1 && directWard <= 48) {
+      return directWard;
+    }
+    const authorWard = Number((feed as any).authorWard);
+    if (Number.isInteger(authorWard) && authorWard >= 1 && authorWard <= 48) {
+      return authorWard;
+    }
+    return null;
+  };
+
+  const getEngagementStats = (feed: Feed) => {
+    const likes = Math.max(
+      0,
+      Number(feed.likes) || 0,
+      Number(feed.complaint?.upvotes) || 0,
+    );
+    const comments = Array.isArray(feed.comments) ? feed.comments.length : 0;
+    const score = likes + comments * 2;
+    return { likes, comments, score };
+  };
+
+  const highlightedFeedsMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { label: string; likes: number; comments: number; score: number }
+    >();
+    const engaged = filteredFeeds
+      .map((feed) => ({
+        feed,
+        wardNum: getFeedWardNumber(feed),
+        ...getEngagementStats(feed),
+      }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (b.comments !== a.comments) return b.comments - a.comments;
+        if (b.likes !== a.likes) return b.likes - a.likes;
+        return (
+          new Date(b.feed.timestamp || 0).getTime() -
+          new Date(a.feed.timestamp || 0).getTime()
+        );
+      });
+
+    // Highlight top 3 engaged posts in the current view
+    engaged.slice(0, 3).forEach((item, index) => {
+      const label = item.wardNum
+        ? index === 0
+          ? `Top in Ward ${item.wardNum}`
+          : `Popular in Ward ${item.wardNum}`
+        : index === 0
+          ? "Top Community Highlight"
+          : "Popular Highlight";
+
+      map.set(String(item.feed.id), {
+        label,
+        likes: item.likes,
+        comments: item.comments,
+        score: item.score,
+      });
+    });
+
+    // Also ensure the top engaged post from the user's active ward is highlighted
+    const topActiveWardItem = engaged.find(
+      (item) => item.wardNum === activeWard.id,
+    );
+    if (
+      topActiveWardItem &&
+      !map.has(String(topActiveWardItem.feed.id))
+    ) {
+      map.set(String(topActiveWardItem.feed.id), {
+        label: `Top in Ward ${activeWard.id}`,
+        likes: topActiveWardItem.likes,
+        comments: topActiveWardItem.comments,
+        score: topActiveWardItem.score,
+      });
+    }
+
+    return map;
+  }, [filteredFeeds, activeWard.id]);
+
+  const sortedFeeds = useMemo(() => {
+    if (sortBy === "latest") return filteredFeeds;
+    return [...filteredFeeds].sort((a, b) => {
+      const engA = getEngagementStats(a);
+      const engB = getEngagementStats(b);
+      if (engB.score !== engA.score) return engB.score - engA.score;
+      if (engB.comments !== engA.comments) return engB.comments - engA.comments;
+      if (engB.likes !== engA.likes) return engB.likes - engA.likes;
+      return (
+        new Date(b.timestamp || 0).getTime() -
+        new Date(a.timestamp || 0).getTime()
+      );
+    });
+  }, [filteredFeeds, sortBy]);
+
   const paginatedFeeds = useMemo(
-    () => filteredFeeds.slice(0, visibleCount),
-    [filteredFeeds, visibleCount],
+    () => sortedFeeds.slice(0, visibleCount),
+    [sortedFeeds, visibleCount],
   );
 
   const openEditModal = (feed: Feed) => {
@@ -976,19 +1088,19 @@ export const FeedList: React.FC = () => {
     }
 
     // 5. STANDARD FALLBACK POST (Stripping any raw markdown --- and ** tokens)
-    const cleanLines = text.split("\n").filter((line) => line.trim() !== "---");
+    const cleanText = text
+      .split("\n")
+      .filter((line) => line.trim() !== "---")
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
+    if (!cleanText) return null;
 
     return (
-      <div className="mt-3 space-y-2">
-        {cleanLines.map((line, idx) => (
-          <p
-            key={idx}
-            className="text-sm sm:text-base text-slate-900 dark:text-slate-100 leading-relaxed font-normal"
-          >
-            {renderFormattedText(line)}
-          </p>
-        ))}
-      </div>
+      <p className="mt-3 text-sm sm:text-[15px] text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line font-normal wrap-break-word">
+        {renderFormattedText(cleanText)}
+      </p>
     );
   };
 
@@ -1041,7 +1153,7 @@ export const FeedList: React.FC = () => {
   ];
 
   return (
-    <div className="p-4 md:p-6 max-w-2xl md:max-w-full mx-auto space-y-6 pb-24 sm:pb-12 relative">
+    <div className="p-4 md:p-6 max-w-2xl md:max-w-3xl mx-auto space-y-5 pb-24 sm:pb-12 relative">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -1194,6 +1306,44 @@ export const FeedList: React.FC = () => {
       </div>
 
       {/* 3. Feed Display Area */}
+      {!isLoadingFeeds && !isFeedsError && filteredFeeds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-medium">
+              {filteredFeeds.length}{" "}
+              {filteredFeeds.length === 1 ? "post" : "posts"}
+            </span>
+          </div>
+
+          <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setSortBy("latest")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                sortBy === "latest"
+                  ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Clock size={12} />
+              <span>Latest</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSortBy("popular")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                sortBy === "popular"
+                  ? "bg-amber-500 text-white"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <TrendingUp size={12} />
+              <span>Spotlights</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {isLoadingFeeds ? (
         <div className="p-8 text-center">
           <Loader2 size={24} className="animate-spin text-orange-500 mx-auto" />
@@ -1212,6 +1362,8 @@ export const FeedList: React.FC = () => {
         <div className="space-y-4 mb-10">
           <AnimatePresence>
             {paginatedFeeds.map((feed) => {
+              const highlightBadge = highlightedFeedsMap.get(String(feed.id)) || null;
+
               if (feed.category === "complaint" || feed.complaint) {
                 const formattedFeedProps = {
                   id: String(feed.id),
@@ -1230,6 +1382,7 @@ export const FeedList: React.FC = () => {
                   <ComplaintFeedCard
                     key={feed.id}
                     feed={formattedFeedProps}
+                    highlightBadge={highlightBadge}
                     onUpvote={(feedId, complaintIssueId) => {
                       const targetId =
                         (feed.complaint as any)?.id ||
@@ -1271,47 +1424,42 @@ export const FeedList: React.FC = () => {
               const avatarAlt = `Profile photo of Avadi Ward ${resolvedWard} resident ${feed.authorName}`;
               const imageAlt = `${getFeedCategory(feed)} update in Avadi Ward ${resolvedWard} by ${feed.authorName}: ${feed.text ? feed.text.slice(0, 50).replace(/\n/g, " ") : "attachment"}...`;
 
+              const feedWardNum = getFeedWardNumber(feed);
+
               return (
-                <motion.div
-                  key={feed.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.2 }}
-                >
+                <div key={feed.id}>
                   <Card
-                    className={`p-4 sm:p-5 transition-all duration-300 shadow-xs relative ${
+                    className={`p-4 sm:p-5 shadow-none hover:shadow-none transition-colors relative rounded-2xl bg-white dark:bg-slate-900 ${
                       isBloodRequest
-                        ? "border-2 border-rose-500 dark:border-rose-500 ring-2 ring-rose-500/20 shadow-lg shadow-rose-500/10 bg-white dark:bg-slate-900"
-                        : "border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900"
+                        ? "border border-rose-300 dark:border-rose-800/80"
+                        : highlightBadge
+                          ? "border border-amber-300 dark:border-amber-700/80"
+                          : "border border-slate-200 dark:border-slate-800 hover:border-slate-300/90 dark:hover:border-slate-700"
                     }`}
                   >
                     {/* Emergency Badge (Highlighted for Blood Requests) */}
                     {isBloodRequest && (
-                      <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-linear-to-r from-rose-600 via-rose-600 to-red-600 text-white font-black text-xs uppercase tracking-wider mb-3.5 shadow-xs">
-                        <div className="flex items-center space-x-2">
-                          <span className="relative flex h-2.5 w-2.5">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90"></span>
-                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white"></span>
-                          </span>
-                          <span className="flex items-center gap-1.5 font-black tracking-wide">
-                            <Heart size={14} className="fill-white" />
-                            URGENT BLOOD REQUEST
+                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 font-semibold text-xs mb-3.5">
+                        <div className="flex items-center gap-2">
+                          <Heart
+                            size={14}
+                            className="fill-rose-600 text-rose-600 dark:fill-rose-400 dark:text-rose-400 shrink-0"
+                          />
+                          <span className="uppercase tracking-wide font-bold">
+                            Urgent Blood Request
                           </span>
                         </div>
-                        <span className="text-[10px] font-black bg-white/25 backdrop-blur-xs text-white px-2.5 py-0.5 rounded-md uppercase tracking-widest border border-white/30">
+                        <span className="text-[11px] font-semibold bg-rose-600 text-white px-2 py-0.5 rounded-md uppercase tracking-wide">
                           Live Alert
                         </span>
                       </div>
                     )}
-                    {/* 🟢 MODERNIZED AUTHOR HEADER */}
+
+                    {/* 1. Post Header */}
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start space-x-3 min-w-0 flex-1">
-                        {/* Clickable Avatar */}
-                        <button
-                          type="button"
-                          className="relative w-10 h-10 rounded-full overflow-hidden border border-slate-200/80 dark:border-slate-800 shadow-2xs shrink-0 cursor-pointer hover:opacity-90 transition active:scale-95 bg-slate-100 dark:bg-slate-800"
-                        >
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        {/* Profile Picture */}
+                        <div className="relative w-10 h-10 rounded-full overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 bg-slate-100 dark:bg-slate-800">
                           <Image
                             src={feed.authorAvatar || "/default-avatar.png"}
                             alt={avatarAlt}
@@ -1319,80 +1467,93 @@ export const FeedList: React.FC = () => {
                             sizes="40px"
                             className="object-cover"
                           />
-                        </button>
+                        </div>
 
-                        {/* Identity & Minimalist Metadata */}
-                        <div className="flex-1 min-w-0 pt-0.5">
-                          {/* Line 1: Name, Verification, Timestamp */}
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              className="font-bold text-sm leading-tight truncate hover:underline cursor-pointer text-left text-slate-900 dark:text-white"
-                            >
+                        {/* Author Identity & Secondary Metadata */}
+                        <div className="flex-1 min-w-0">
+                          {/* Row 1: Name, Verification Badge, Post Time */}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-sm text-slate-900 dark:text-slate-100 leading-snug truncate">
                               {feed.authorName}
-                            </button>
+                            </span>
 
                             {(feed as any).isAuthorVerified && (
                               <CheckCircle2
                                 size={14}
-                                className="text-emerald-500 shrink-0 fill-emerald-500/10"
+                                className="text-emerald-500 shrink-0"
+                                aria-label="Verified resident"
                               />
                             )}
 
-                            <span className="text-slate-300 dark:text-slate-700 select-none font-bold">
+                            <span
+                              className="text-slate-300 dark:text-slate-600 select-none shrink-0"
+                              aria-hidden="true"
+                            >
                               ·
                             </span>
 
-                            <span className="text-xs text-slate-400 dark:text-slate-500 font-normal shrink-0">
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-normal shrink-0 whitespace-nowrap">
                               {getRelativeTime(feed.timestamp)}
                             </span>
                           </div>
 
-                          {/* Line 2: Visibility (Public vs Ward), Street Hint, and Category */}
-                          <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-medium select-none">
-                            {/* Visibility Indicator */}
-                            <span
-                              title={(feed as any).authorStreet || undefined}
-                              className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold max-w-[180px]"
-                            >
+                          {/* Row 2: Location & Category */}
+                          <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {feedWardNum && (
                               <>
-                                <MapPin
-                                  size={11}
-                                  className="text-orange-500 shrink-0"
-                                />
-                                <span className="truncate">
-                                  {formatCardLocality(
-                                    (feed as any).authorStreet,
-                                    (feed as any).location,
-                                    (feed as any).address,
-                                  )}
+                                <span className="font-medium text-slate-700 dark:text-slate-300">
+                                  Ward {feedWardNum}
                                 </span>
-                              </>
-                            </span>
-
-                            {/* Street Location Hint */}
-                            {(feed as any).authorStreet && (
-                              <>
-                                <span className="text-slate-300 dark:text-slate-700">
+                                <span
+                                  className="text-slate-300 dark:text-slate-600"
+                                  aria-hidden="true"
+                                >
                                   ·
                                 </span>
-                                <span className="truncate max-w-36 text-slate-400 dark:text-slate-500">
+                              </>
+                            )}
+                            <span
+                              title={(feed as any).authorStreet || undefined}
+                              className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium max-w-[200px] sm:max-w-xs"
+                            >
+                              <MapPin
+                                size={12}
+                                className="text-slate-400 dark:text-slate-500 shrink-0"
+                              />
+                              <span className="truncate">
+                                {formatCardLocality(
+                                  (feed as any).authorStreet,
+                                  (feed as any).location,
+                                  (feed as any).address,
+                                )}
+                              </span>
+                            </span>
+
+                            {(feed as any).authorStreet && (
+                              <>
+                                <span
+                                  className="text-slate-300 dark:text-slate-600"
+                                  aria-hidden="true"
+                                >
+                                  ·
+                                </span>
+                                <span className="truncate max-w-[180px] sm:max-w-xs text-slate-400 dark:text-slate-500">
                                   {(feed as any).authorStreet}
                                 </span>
                               </>
                             )}
 
-                            <span className="text-slate-300 dark:text-slate-700">
+                            <span
+                              className="text-slate-300 dark:text-slate-600"
+                              aria-hidden="true"
+                            >
                               ·
                             </span>
 
-                            {/* Subtle Category Tag */}
                             <span
-                              className={
-                                isBloodRequest
-                                  ? "text-rose-600 dark:text-rose-400 font-bold"
-                                  : "text-primary dark:text-orange-400 font-semibold"
-                              }
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border ${getCategoryBadgeStyle(
+                                getFeedCategory(feed),
+                              )}`}
                             >
                               #{getFeedCategory(feed)}
                             </span>
@@ -1409,7 +1570,7 @@ export const FeedList: React.FC = () => {
                                 activeMenuId === feed.id ? null : feed.id,
                               )
                             }
-                            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                             aria-label="Feed actions"
                           >
                             {isDeletingId === feed.id ? (
@@ -1424,7 +1585,7 @@ export const FeedList: React.FC = () => {
 
                           {activeMenuId === feed.id && (
                             <>
-                              {/* 🟢 1. INVISIBLE BACKDROP OVERLAY */}
+                              {/* Backdrop Overlay */}
                               <div
                                 className="fixed inset-0 z-10 cursor-default"
                                 onClick={(e) => {
@@ -1433,15 +1594,15 @@ export const FeedList: React.FC = () => {
                                 }}
                               />
 
-                              {/* 🟢 2. DROPDOWN MENU */}
-                              <div className="absolute right-0 mt-1 w-36 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-20 py-1 text-xs font-bold animate-in fade-in zoom-in-95 duration-100 origin-top-right">
+                              {/* Dropdown Menu */}
+                              <div className="absolute right-0 mt-1 w-36 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg z-20 py-1 text-xs font-medium">
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setActiveMenuId(null);
                                     openEditModal(feed);
                                   }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition text-left cursor-pointer"
+                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors text-left cursor-pointer"
                                 >
                                   <Edit3
                                     size={14}
@@ -1456,7 +1617,7 @@ export const FeedList: React.FC = () => {
                                     setActiveMenuId(null);
                                     handleDeleteFeed(feed.id);
                                   }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 transition text-left cursor-pointer"
+                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 transition-colors text-left cursor-pointer"
                                 >
                                   <Trash2 size={14} />
                                   <span>Delete</span>
@@ -1468,24 +1629,27 @@ export const FeedList: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Feed Body & High-Contrast Blood Details */}
+                    {/* 2. Post Content */}
                     {renderFeedBody(feed, isBloodRequest)}
-                    {/* Media Attachment */}
+
                     {feed.imageUrl && (
-                      <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 aspect-video relative shadow-2xs">
+                      <div className="mt-3 overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
                         <Image
                           src={feed.imageUrl}
                           alt={imageAlt}
-                          fill
-                          sizes="(max-width: 768px) 100vw, 672px"
-                          className="object-cover hover:scale-[1.01] transition-transform duration-300 ease-out"
+                          width={1200}
+                          height={900}
+                          sizes="(max-width: 768px) 100vw, 720px"
+                          className="w-full h-auto max-h-[520px] object-contain mx-auto"
                         />
                       </div>
                     )}
-                    {/* 🟢 MODERNIZED AIRY FOOTER */}
-                    <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 mt-4 pt-2.5 -mb-1">
-                      <div className="flex items-center gap-1">
+
+                    {/* 3. Post Actions */}
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 mt-3.5 pt-2.5">
+                      <div className="flex items-center gap-1 sm:gap-2">
                         <button
+                          type="button"
                           onClick={() => {
                             if (!isAuthenticated && !authUser) {
                               toast.error("Please log in to like posts");
@@ -1493,33 +1657,41 @@ export const FeedList: React.FC = () => {
                               return;
                             }
                             likeFeed(feed.id);
-                            // optimistic feedback
                             if (feed.likedByMe) toast.info("Removed like");
                             else toast.success("Liked post");
                           }}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold select-none cursor-pointer transition active:scale-95 ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium select-none cursor-pointer transition-colors ${
                             feed.likedByMe
-                              ? "text-rose-600 dark:text-rose-500 bg-rose-50 dark:bg-rose-950/30 font-bold"
-                              : "text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white"
+                              ? "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 font-semibold"
+                              : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
                           }`}
                         >
                           <Heart
                             size={16}
                             fill={feed.likedByMe ? "currentColor" : "none"}
-                            className={feed.likedByMe ? "text-rose-600" : ""}
+                            className={
+                              feed.likedByMe
+                                ? "text-rose-600 dark:text-rose-400 shrink-0"
+                                : "shrink-0"
+                            }
                           />
-                          <span>{feed.likes > 0 ? feed.likes : ""}</span>
+                          <span className="tabular-nums">{feed.likes}</span>
+                          <span>{feed.likes === 1 ? "Like" : "Likes"}</span>
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => setSelectedFeed(feed)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white transition cursor-pointer active:scale-95"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
                         >
-                          <MessageSquare size={16} />
+                          <MessageSquare size={16} className="shrink-0" />
+                          <span className="tabular-nums">
+                            {feed.comments.length}
+                          </span>
                           <span>
-                            {feed.comments.length > 0
-                              ? `${feed.comments.length} Comments`
-                              : "Comment"}
+                            {feed.comments.length === 1
+                              ? "Comment"
+                              : "Comments"}
                           </span>
                         </button>
                       </div>
@@ -1527,22 +1699,35 @@ export const FeedList: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleShare(feed)}
-                        className="p-2 rounded-xl text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer active:scale-95"
-                        title="Share feed"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                        title="Share post"
                       >
                         {copiedFeedId === feed.id ? (
-                          <Check size={16} className="text-emerald-500" />
+                          <>
+                            <Check
+                              size={16}
+                              className="text-emerald-500 shrink-0"
+                            />
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              Copied
+                            </span>
+                          </>
                         ) : (
-                          <Share2 size={16} />
+                          <>
+                            <Share2 size={16} className="shrink-0" />
+                            <span>Share</span>
+                          </>
                         )}
                       </button>
                     </div>
+
+                    {/* 4. Comments Section */}
                     {feed.comments && feed.comments.length > 0 && (
                       <div
-                        className={`mt-3.5 pt-3 border-t space-y-2 ${
+                        className={`mt-3 pt-3 border-t space-y-2 ${
                           isBloodRequest
-                            ? "border-rose-200"
-                            : "border-slate-100 dark:border-slate-800/60"
+                            ? "border-rose-100 dark:border-rose-900/40"
+                            : "border-slate-100 dark:border-slate-800"
                         }`}
                       >
                         {/* Shows up to 3 most recent comments */}
@@ -1556,14 +1741,14 @@ export const FeedList: React.FC = () => {
                           .map((comment: any) => (
                             <div
                               key={comment.id}
-                              className={`flex items-start gap-2 text-xs p-2.5 rounded-xl border ${
+                              className={`flex items-start gap-2.5 px-3 py-2 rounded-xl border ${
                                 isBloodRequest
-                                  ? "bg-white/90 border-rose-200/80 text-slate-900"
-                                  : "bg-slate-50 dark:bg-slate-950/60 border-slate-200/50 dark:border-slate-800/50"
+                                  ? "bg-rose-50/50 dark:bg-rose-950/20 border-rose-200/60 dark:border-rose-900/40"
+                                  : "bg-slate-100/80 dark:bg-slate-800/60 border-slate-200/60 dark:border-slate-700/50"
                               }`}
                             >
-                              {/* Commenter Avatar */}
-                              <div className="relative w-6 h-6 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800 shrink-0 mt-0.5">
+                              {/* Commenter Profile Picture */}
+                              <div className="relative w-6 h-6 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-700 shrink-0 mt-0.5">
                                 <Image
                                   src={
                                     comment.authorAvatar ||
@@ -1577,55 +1762,42 @@ export const FeedList: React.FC = () => {
                               </div>
 
                               <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={`font-extrabold truncate ${
-                                      isBloodRequest
-                                        ? "text-slate-900"
-                                        : "text-slate-900 dark:text-white"
-                                    }`}
-                                  >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                                     {comment.author}
                                   </span>
-                                  <span
-                                    className={`text-[10px] font-normal ${
-                                      isBloodRequest
-                                        ? "text-slate-500"
-                                        : "text-slate-400"
-                                    }`}
-                                  >
+                                  <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
                                     {getRelativeTime(comment.timestamp)}
                                   </span>
                                 </div>
-                                <p
-                                  className={`font-normal leading-snug wrap-break-word mt-0.5 ${
-                                    isBloodRequest
-                                      ? "text-slate-800"
-                                      : "text-slate-600 dark:text-slate-300"
-                                  }`}
-                                >
+                                <p className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 leading-snug wrap-break-word mt-0.5">
                                   {comment.text}
                                 </p>
                               </div>
                             </div>
                           ))}
 
-                        {/* "View All Comments" link if there are more than 3 */}
+                        {/* 5. View All Comments */}
                         {feed.comments.length > 3 && (
                           <button
                             type="button"
                             onClick={() => setSelectedFeed(feed)}
-                            className={`text-[11px] font-bold hover:underline pl-1 cursor-pointer block ${
-                              isBloodRequest ? "text-rose-700" : "text-primary"
+                            className={`inline-flex items-center gap-1 mt-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                              isBloodRequest
+                                ? "text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/60"
+                                : "text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700/80"
                             }`}
                           >
-                            View all {feed.comments.length} comments →
+                            <span>
+                              View all {feed.comments.length} comments
+                            </span>
+                            <ChevronRight size={14} className="shrink-0" />
                           </button>
                         )}
                       </div>
                     )}
                   </Card>
-                </motion.div>
+                </div>
               );
             })}
           </AnimatePresence>
@@ -1805,15 +1977,19 @@ export const FeedList: React.FC = () => {
         </form>
       </Modal>
       {/* 🟢 MODERNIZED FEED DISCUSSION & COMMENTS MODAL */}
-      {selectedFeed && (
+      {activeSelectedFeed && (
         <Modal
-          isOpen={!!selectedFeed}
-          onClose={() => setSelectedFeed(null)}
+          isOpen={!!activeSelectedFeed}
+          onClose={() => {
+            if (!isCommentSubmitting) {
+              setSelectedFeed(null);
+            }
+          }}
           title="Feed Discussion"
         >
           <div className="space-y-5">
             {/* Emergency Alert Banner */}
-            {selectedFeed.isEmergency && (
+            {activeSelectedFeed.isEmergency && (
               <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-rose-100/80 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 font-extrabold text-[10px] uppercase tracking-wider select-none">
                 <div className="flex items-center space-x-2">
                   <span className="relative flex h-2 w-2">
@@ -1833,8 +2009,8 @@ export const FeedList: React.FC = () => {
               <div className="flex items-start space-x-3">
                 <div className="relative w-10 h-10 rounded-full overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xs shrink-0 bg-slate-100 dark:bg-slate-800">
                   <Image
-                    src={selectedFeed.authorAvatar || "/default-avatar.png"}
-                    alt={selectedFeed.authorName}
+                    src={activeSelectedFeed.authorAvatar || "/default-avatar.png"}
+                    alt={activeSelectedFeed.authorName}
                     fill
                     sizes="40px"
                     className="object-cover"
@@ -1844,13 +2020,13 @@ export const FeedList: React.FC = () => {
                 <div className="min-w-0 flex-1 pt-0.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-extrabold text-sm text-slate-900 dark:text-white leading-tight truncate">
-                      {selectedFeed.authorName}
+                      {activeSelectedFeed.authorName}
                     </span>
                     <span className="text-slate-300 dark:text-slate-700 font-bold">
                       ·
                     </span>
                     <span className="text-xs text-slate-400 dark:text-slate-500 font-normal">
-                      {getRelativeTime(selectedFeed.timestamp)}
+                      {getRelativeTime(activeSelectedFeed.timestamp)}
                     </span>
                   </div>
 
@@ -1863,13 +2039,13 @@ export const FeedList: React.FC = () => {
                         />
                         <span>
                           Ward{" "}
-                          {Number(selectedFeed.ward) >= 1 &&
-                          Number(selectedFeed.ward) <= 48
-                            ? Number(selectedFeed.ward)
-                            : (selectedFeed as any).authorWard &&
-                                Number((selectedFeed as any).authorWard) >= 1 &&
-                                Number((selectedFeed as any).authorWard) <= 48
-                              ? Number((selectedFeed as any).authorWard)
+                          {Number(activeSelectedFeed.ward) >= 1 &&
+                          Number(activeSelectedFeed.ward) <= 48
+                            ? Number(activeSelectedFeed.ward)
+                            : (activeSelectedFeed as any).authorWard &&
+                                Number((activeSelectedFeed as any).authorWard) >= 1 &&
+                                Number((activeSelectedFeed as any).authorWard) <= 48
+                              ? Number((activeSelectedFeed as any).authorWard)
                               : activeWard?.id || 1}
                         </span>
                       </>
@@ -1878,25 +2054,26 @@ export const FeedList: React.FC = () => {
                       ·
                     </span>
                     <span className="text-primary dark:text-orange-400 font-semibold">
-                      #{getFeedCategory(selectedFeed)}
+                      #{getFeedCategory(activeSelectedFeed)}
                     </span>
                   </div>
                 </div>
               </div>
 
               <p className="text-sm sm:text-base text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line font-normal pl-1">
-                {selectedFeed.text}
+                {activeSelectedFeed.text}
               </p>
 
               {/* Modal Image Attachment */}
-              {selectedFeed.imageUrl && (
-                <div className="overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 aspect-video relative shadow-2xs mt-2">
+              {activeSelectedFeed.imageUrl && (
+                <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 mt-2">
                   <Image
-                    src={selectedFeed.imageUrl}
+                    src={activeSelectedFeed.imageUrl}
                     alt="Feed media"
-                    fill
+                    width={1200}
+                    height={900}
                     sizes="(max-width: 640px) 100vw, 500px"
-                    className="object-cover"
+                    className="w-full h-auto max-h-[420px] object-contain mx-auto"
                   />
                 </div>
               )}
@@ -1904,16 +2081,16 @@ export const FeedList: React.FC = () => {
               {/* Stats & Share Divider */}
               <div className="border-t border-b border-slate-100 dark:border-slate-800/80 py-2.5 flex items-center justify-between text-xs text-slate-500 font-bold">
                 <div className="flex items-center space-x-4">
-                  <span>❤️ {selectedFeed.likes} Likes</span>
-                  <span>💬 {selectedFeed.comments.length} Comments</span>
+                  <span>❤️ {activeSelectedFeed.likes} Likes</span>
+                  <span>💬 {activeSelectedFeed.comments.length} Comments</span>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => handleShare(selectedFeed)}
+                  onClick={() => handleShare(activeSelectedFeed)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer active:scale-95"
                 >
-                  {copiedFeedId === selectedFeed.id ? (
+                  {copiedFeedId === activeSelectedFeed.id ? (
                     <>
                       <Check size={14} className="text-emerald-500" />
                       <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
@@ -1932,9 +2109,10 @@ export const FeedList: React.FC = () => {
 
             {/* 2. COMMENTS THREAD (Sorted Newest First & Compact Horizontal Layout) */}
             <div className="space-y-3 max-h-[44vh] sm:max-h-80 overflow-y-auto pr-1.5 scrollbar-thin py-0.5">
-              {selectedFeed.comments && selectedFeed.comments.length > 0 ? (
+              {activeSelectedFeed.comments &&
+              activeSelectedFeed.comments.length > 0 ? (
                 /* 👇 Sort descending: Newest comments jump to the top */
-                [...selectedFeed.comments]
+                [...activeSelectedFeed.comments]
                   .sort(
                     (a, b) =>
                       new Date(b.timestamp).getTime() -
@@ -1983,13 +2161,35 @@ export const FeedList: React.FC = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!commentText.trim() || !selectedFeed) return;
+                const trimmed = commentText.trim();
+                if (
+                  !trimmed ||
+                  !activeSelectedFeed ||
+                  isCommentSubmitting ||
+                  commentLockRef.current
+                ) {
+                  return;
+                }
 
-                await addCommentToFeed(selectedFeed.id, commentText);
+                if (!isAuthenticated && !authUser) {
+                  toast.error("Please log in to comment");
+                  router.push("/login?redirect=/feed");
+                  return;
+                }
 
-                setCommentText("");
-                setSelectedFeed(null); // Closes modal
-                toast.success("Comment posted");
+                commentLockRef.current = true;
+                setIsCommentSubmitting(true);
+                try {
+                  await addCommentToFeed(activeSelectedFeed.id, trimmed);
+                  setCommentText("");
+                  toast.success("Comment posted");
+                } catch (err) {
+                  console.error("Failed to post comment:", err);
+                  toast.error("Could not post comment. Please try again.");
+                } finally {
+                  commentLockRef.current = false;
+                  setIsCommentSubmitting(false);
+                }
               }}
               className="flex items-center gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800/80"
             >
@@ -2008,18 +2208,24 @@ export const FeedList: React.FC = () => {
                 type="text"
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
+                disabled={isCommentSubmitting}
                 required
                 placeholder="Write a comment..."
-                className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-slate-900 dark:text-white placeholder-slate-400 transition"
+                className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent text-slate-900 dark:text-white placeholder-slate-400 transition disabled:opacity-60"
               />
 
               <button
                 type="submit"
-                disabled={!commentText.trim()}
-                className="p-2.5 rounded-xl bg-primary hover:bg-orange-600 text-white disabled:opacity-50 shadow-sm transition active:scale-95 flex items-center justify-center cursor-pointer shrink-0"
-                title="Send comment"
+                disabled={isCommentSubmitting || !commentText.trim()}
+                className="p-2.5 rounded-xl bg-primary hover:bg-orange-600 text-white disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition active:scale-95 flex items-center justify-center cursor-pointer shrink-0"
+                title={isCommentSubmitting ? "Posting comment..." : "Send comment"}
+                aria-label={isCommentSubmitting ? "Posting comment" : "Send comment"}
               >
-                <Send size={16} />
+                {isCommentSubmitting ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Send size={16} />
+                )}
               </button>
             </form>
           </div>
