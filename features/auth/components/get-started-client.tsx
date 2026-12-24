@@ -27,6 +27,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as zod from "zod";
 import { isWithinAvadiBounds } from "@/lib/coordinates";
+import { getSafeRedirectPath } from "@/lib/guest-access";
 import {
   ALL_AVADI_STREETS,
   ForwardGeocodeCandidate,
@@ -759,11 +760,15 @@ export default function GetStartedClient() {
           );
         } catch {}
 
-        // Login successful — refresh and redirect to dashboard
+        // Login successful — refresh and redirect to intended destination or dashboard
+        const redirectParam =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("redirect")
+            : null;
         try {
           router.refresh();
         } catch {}
-        router.push("/dashboard");
+        router.push(getSafeRedirectPath(redirectParam, "/dashboard") as any);
       } catch (loginErr: any) {
         // If automatic login fails, send user to login page with error
         setApiError(loginErr.message || "Please login to continue.");
@@ -1562,13 +1567,20 @@ export default function GetStartedClient() {
         </div>
 
         {/* Bottom App Footer Shell */}
-        <div className="py-4 px-6 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/50 text-center">
+        <div className="py-4 px-6 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/50 text-center flex items-center justify-center gap-3 flex-wrap">
           <p className="text-[10px] font-extrabold tracking-widest uppercase text-slate-400 dark:text-slate-500">
             back to{" "}
             <Link href="/" className="text-primary hover:underline">
               Home page
             </Link>
           </p>
+          <span className="text-slate-300 dark:text-slate-700 text-[10px]">•</span>
+          <Link
+            href="/dashboard"
+            className="text-[10px] font-extrabold tracking-widest uppercase text-slate-500 dark:text-slate-400 hover:text-primary transition"
+          >
+            Continue as Guest
+          </Link>
         </div>
       </div>
     </div>

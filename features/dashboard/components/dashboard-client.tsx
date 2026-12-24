@@ -83,10 +83,10 @@ export const DashboardClient: React.FC = () => {
   const locale = useLocale();
 
   const { activeWard } = useWard();
-  const { complaints } = useComplaints();
+  const { authUser, isAuthenticated } = useAuth();
+  const { complaints } = useComplaints({ enabled: isAuthenticated });
   const { alerts, dismissedAlerts, dismissAlert, markAlertAsRead } =
     useNotification();
-  const { authUser } = useAuth();
 
   // Component States
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);

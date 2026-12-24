@@ -8,17 +8,32 @@ import { prisma } from "@/lib/prisma";
 import { verifyAuthToken } from "@/lib/auth";
 import { r2Client, BUCKET_NAME, PUBLIC_R2_DOMAIN } from "@/lib/r2";
 import { ALL_AVADI_STREETS } from "@/lib/wards";
-import { parseWardParam, validateImageFile } from "@/lib/api-utils";
+import {
+  getAuthenticatedSession,
+  parseWardParam,
+  validateImageFile,
+} from "@/lib/api-utils";
 
 // GET /api/complaints
 export async function GET(request: Request) {
   try {
+    const session = await getAuthenticatedSession();
+    if (!session?.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { searchParams } = new URL(request.url);
     const ward = searchParams.get("ward");
     const wardNum = parseWardParam(ward);
 
     const complaints = await prisma.complaint.findMany({
       where: wardNum !== null ? { incidentWard: wardNum } : {},
+      include: {
+        upvotesList: {
+          where: { userId: session.userId },
+          select: { value: true },
+        },
+      },
       orderBy: { createdAt: "desc" },
     });
 
@@ -44,8 +59,15 @@ export async function GET(request: Request) {
           title = title.replace(/Selected Location/g, address);
         }
 
+        const { upvotesList, ...rest } = c;
+        const rawVote = upvotesList?.[0]?.value;
+        const userVote: 1 | -1 | 0 =
+          rawVote === 1 ? 1 : rawVote === -1 ? -1 : 0;
+
         return {
-          ...c,
+          ...rest,
+          downvotes: c.downvotes ?? 0,
+          userVote,
           ward: c.incidentWard || c.userWard,
           address,
           title,
@@ -91,19 +113,12 @@ const serverComplaintSchema = zod.object({
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-
-    let userId: string | null = null;
-    let authorName = "Avadi Resident";
-
-    if (token) {
-      const payload = await verifyAuthToken(token);
-      if (payload?.userId) {
-        userId = payload.userId;
-        authorName = payload.name || authorName;
-      }
+    const session = await getAuthenticatedSession();
+    if (!session?.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const userId = session.userId;
+    const authorName = session.name || "Avadi Resident";
 
     const formData = await request.formData();
 

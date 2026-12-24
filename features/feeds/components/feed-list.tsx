@@ -39,6 +39,7 @@ import { useWard } from "@/features/ward";
 import { useFeeds } from "../hooks/useFeeds";
 import { useComplaints } from "@/features/complaints/hooks/useComplaints";
 import { formatCardLocality } from "@/utils/helper";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 
 export interface Complaint {
   id: number | string;
@@ -159,6 +160,7 @@ export const FeedList: React.FC = () => {
   const { activeWard } = useWard();
 
   const { authUser, isAuthenticated, isLoadingAuth } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   const {
     feeds,
@@ -171,7 +173,7 @@ export const FeedList: React.FC = () => {
   } = useFeeds(authUser, isAuthenticated);
 
   const { addComplaint, complaints, isLoadingComplaints, upvoteComplaint } =
-    useComplaints();
+    useComplaints({ enabled: isAuthenticated });
 
   const toast = useToast();
 
@@ -499,7 +501,7 @@ export const FeedList: React.FC = () => {
       return;
 
     if (!isAuthenticated || !authUser) {
-      router.push("/login?redirect=/feed");
+      openGuestPrompt("/feed");
       return;
     }
 
@@ -992,7 +994,7 @@ export const FeedList: React.FC = () => {
     );
   };
 
-  const tabs = [
+  const allTabs = [
     {
       id: "all-avadi",
       label: "All Avadi",
@@ -1031,6 +1033,9 @@ export const FeedList: React.FC = () => {
       color: "text-orange-500",
     },
   ];
+  const tabs = isAuthenticated
+    ? allTabs
+    : allTabs.filter((tab) => tab.id !== "complaints" && tab.id !== "blood-feed");
 
   const categoryConfigs: { id: FeedCategory; label: string; icon: string }[] = [
     { id: "General", label: "General", icon: "💬" },
@@ -1054,7 +1059,13 @@ export const FeedList: React.FC = () => {
           </p>
         </div>
         <button
-          onClick={() => router.push("/feed/create")}
+          onClick={() => {
+            if (!isAuthenticated) {
+              openGuestPrompt("/feed/create");
+              return;
+            }
+            router.push("/feed/create");
+          }}
           className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-extrabold text-xs rounded-xl shadow-md transition cursor-pointer shrink-0 active:scale-95"
         >
           <Plus size={16} />
@@ -1139,7 +1150,13 @@ export const FeedList: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => router.push("/feed/create")}
+                  onClick={() => {
+                    if (!isAuthenticated) {
+                      openGuestPrompt("/feed/create");
+                      return;
+                    }
+                    router.push("/feed/create");
+                  }}
                   className="rounded-lg px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   Detailed update
@@ -1230,13 +1247,17 @@ export const FeedList: React.FC = () => {
                   <ComplaintFeedCard
                     key={feed.id}
                     feed={formattedFeedProps}
-                    onUpvote={(feedId, complaintIssueId) => {
+                    onUpvote={(feedId, complaintIssueId, vote = 1) => {
+                      if (!isAuthenticated || !authUser) {
+                        openGuestPrompt("/feed");
+                        return;
+                      }
                       const targetId =
                         (feed.complaint as any)?.id ||
                         feed.complaintId ||
                         complaintIssueId ||
                         feedId;
-                      upvoteComplaint(targetId);
+                      upvoteComplaint(targetId, vote);
                     }}
                     onComment={(feedId) => {}}
                     // onComment={(feedId) => setSelectedFeed(feed)}
@@ -1488,8 +1509,7 @@ export const FeedList: React.FC = () => {
                         <button
                           onClick={() => {
                             if (!isAuthenticated && !authUser) {
-                              toast.error("Please log in to like posts");
-                              router.push("/login?redirect=/feed");
+                              openGuestPrompt("/feed");
                               return;
                             }
                             likeFeed(feed.id);
@@ -1645,7 +1665,13 @@ export const FeedList: React.FC = () => {
           title={`No feeds in Ward ${activeWard.id} yet`}
           description="Be the first one to share updates or ask queries!"
           actionText="Create First Feed"
-          onAction={() => router.push("/feed/create")}
+          onAction={() => {
+            if (!isAuthenticated) {
+              openGuestPrompt("/feed/create");
+              return;
+            }
+            router.push("/feed/create");
+          }}
         />
       )}
 
@@ -1984,6 +2010,10 @@ export const FeedList: React.FC = () => {
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!commentText.trim() || !selectedFeed) return;
+                if (!isAuthenticated || !authUser) {
+                  openGuestPrompt("/feed");
+                  return;
+                }
 
                 await addCommentToFeed(selectedFeed.id, commentText);
 
@@ -2028,7 +2058,13 @@ export const FeedList: React.FC = () => {
 
       {/* Mobile Floating Action Button (Single Clean FAB) */}
       <button
-        onClick={() => router.push("/feed/create")}
+        onClick={() => {
+          if (!isAuthenticated) {
+            openGuestPrompt("/feed/create");
+            return;
+          }
+          router.push("/feed/create");
+        }}
         className="md:hidden fixed bottom-20 right-4 z-40 w-14 h-14 rounded-full bg-linear-to-tr from-orange-600 via-orange-500 to-amber-500 text-white shadow-xl shadow-orange-500/35 border-2 border-white/30 dark:border-slate-900/40 flex items-center justify-center active:scale-95 hover:scale-105 transition-all duration-200 cursor-pointer"
         aria-label="New Feed Post"
       >

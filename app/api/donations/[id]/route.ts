@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
-import { mapPrismaDonationToDonation } from "@/lib/donation-db";
+import {
+  mapPrismaDonationToDonation,
+  redactDonationForGuest,
+} from "@/lib/donation-db";
 
 const ALLOWED_DONATION_STATUSES = new Set([
   "pending",
@@ -50,9 +53,21 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(mapPrismaDonationToDonation(donation), {
-      status: 200,
-    });
+    const actor = await getAuthorizedDonationActor();
+    const mapped = mapPrismaDonationToDonation(donation);
+    if (!actor && mapped.status !== "approved" && mapped.status !== "fulfilled") {
+      return NextResponse.json(
+        { error: "Donation request not found" },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json(
+      actor ? mapped : redactDonationForGuest(mapped),
+      {
+        status: 200,
+      },
+    );
   } catch (error: unknown) {
     console.error("GET /api/donations/[id] error:", error);
     return NextResponse.json({ error: "Failed to fetch donation request" }, { status: 500 });

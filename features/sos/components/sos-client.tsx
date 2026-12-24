@@ -43,6 +43,8 @@ import {
   AnalyticsEvents,
 } from "@/lib/analytics";
 import { useBloodRequests } from "../hooks/useBloodRequests";
+import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 
 // --- TYPESCRIPT DEFINITIONS ---
 
@@ -101,6 +103,8 @@ type BloodFormData = zod.infer<typeof bloodRequestSchema>;
 export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
   const t = useTranslations("sos");
   const { addBloodRequest } = useBloodRequests();
+  const { isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   const [activeTab, setActiveTab] = useState<"helplines" | "stations">(
     "helplines",
@@ -612,7 +616,13 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
       <div className="space-y-3.5 pt-1">
         {/* Request Urgent Blood Donor Button */}
         <button
-          onClick={() => setIsBloodModalOpen(true)}
+          onClick={() => {
+            if (!isAuthenticated) {
+              openGuestPrompt("/sos");
+              return;
+            }
+            setIsBloodModalOpen(true);
+          }}
           className="w-full py-4 px-5 bg-linear-to-r from-red-600 via-rose-600 to-red-700 hover:from-red-500 hover:via-rose-500 hover:to-red-600 text-white rounded-3xl font-black shadow-xl shadow-rose-600/30 hover:shadow-2xl hover:shadow-rose-600/40 active:scale-[0.99] transition-all text-xs sm:text-sm flex items-center justify-center gap-3 cursor-pointer border-2 border-white/30"
         >
           <HelpingHand size={20} className="animate-pulse" />

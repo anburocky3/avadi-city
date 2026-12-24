@@ -45,7 +45,24 @@ export async function createComplaint(data: AddComplaintInput): Promise<Complain
   return result.complaint;
 }
 
-export async function upvoteComplaint(complaintId: string | number) {
-  const response = await fetch(`/api/complaints/${complaintId}/upvote`, { method: "POST" });
-  return responseData(response, "Upvote sync failed");
+export interface ComplaintVoteResponse {
+  success: boolean;
+  action: "added" | "removed" | "switched";
+  userVote: 1 | -1 | 0;
+  upvotes: number;
+  downvotes: number;
+  netScore: number;
+}
+
+export async function upvoteComplaint(
+  complaintId: string | number,
+  vote: 1 | -1 = 1,
+): Promise<ComplaintVoteResponse> {
+  const response = await fetch(`/api/complaints/${complaintId}/upvote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ vote }),
+  });
+  return responseData<ComplaintVoteResponse>(response, "Vote sync failed");
 }

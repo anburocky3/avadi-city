@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Home, AlertTriangle, Compass, ShieldAlert, User } from "lucide-react";
 import { useWard } from "@/context/wardContext";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import type { Route } from "next";
 
 interface TabItem {
@@ -20,7 +21,8 @@ interface TabItem {
 export const BottomTabBar: React.FC = () => {
   const t = useTranslations();
   const pathname = usePathname();
-  const { authUser } = useWard();
+  const { authUser, isAuthenticated } = useWard();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -198,6 +200,12 @@ export const BottomTabBar: React.FC = () => {
             <Link
               key={tab.path}
               href={tab.path}
+              onClick={(e) => {
+                if (tab.isProfile && !isAuthenticated) {
+                  e.preventDefault();
+                  openGuestPrompt("/profile");
+                }
+              }}
               className={`flex flex-col items-center justify-center py-1 transition-colors duration-200 focus:outline-none ${
                 isActive
                   ? "text-orange-500 dark:text-orange-400"

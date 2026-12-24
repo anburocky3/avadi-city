@@ -5,6 +5,7 @@ import { getAuthenticatedSession, parseJsonBody, parseWardParam } from "@/lib/ap
 import {
   getDbDonations,
   mapPrismaDonationToDonation,
+  redactDonationForGuest,
 } from "@/lib/donation-db";
 import { DonationFormData } from "@/types/donation";
 
@@ -17,13 +18,20 @@ export async function GET(request: Request) {
     const type = searchParams.get("type");
     const urgency = searchParams.get("urgency");
 
+    const session = await getAuthenticatedSession();
+    const isAuthenticated = Boolean(session?.userId);
     const donations = await getDbDonations();
 
     let filtered = donations;
+    if (!isAuthenticated) {
+      filtered = filtered
+        .filter((d) => d.status === "approved" || d.status === "fulfilled")
+        .map(redactDonationForGuest);
+    }
     if (ward && ward !== "all" && ward !== "All") {
       filtered = filtered.filter((d) => String(d.ward) === String(ward));
     }
-    if (userId) {
+    if (userId && isAuthenticated) {
       filtered = filtered.filter((d) => d.createdBy === userId);
     }
     if (type && type !== "All") {

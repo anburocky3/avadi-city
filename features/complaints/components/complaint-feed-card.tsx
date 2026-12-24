@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import {
   MapPin,
   ThumbsUp,
+  ThumbsDown,
   MessageSquare,
   Share2,
   MoreHorizontal,
@@ -42,10 +43,12 @@ export interface FeedPostProps {
       lat: number;
       lng: number;
       upvotes: number;
+      downvotes?: number;
+      userVote?: 1 | -1 | 0;
       imageUrls?: string[] | null;
     } | null;
   };
-  onUpvote: (feedId: string, complaintId?: string) => void;
+  onUpvote: (feedId: string, complaintId?: string, vote?: 1 | -1) => void;
   onComment: (feedId: string) => void;
   onShare: (feedId: string) => void;
 }
@@ -95,8 +98,11 @@ export default function ComplaintFeedCard({
   onComment,
   onShare,
 }: FeedPostProps) {
-  const [isLiked, setIsLiked] = useState(false);
   const complaint = feed.complaint;
+  const upvotesCount = complaint?.upvotes ?? feed.likesCount ?? 0;
+  const downvotesCount = complaint?.downvotes ?? 0;
+  const userVote: 1 | -1 | 0 = complaint?.userVote ?? 0;
+  const netScore = upvotesCount - downvotesCount;
 
   // Slider & Lightbox State
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -157,9 +163,8 @@ export default function ComplaintFeedCard({
     : getStatusConfig("submitted");
   const StatusIcon = statusConfig.icon;
 
-  const handleLike = () => {
-    setIsLiked(!isLiked);
-    onUpvote(feed.id, complaint?.issueId);
+  const handleVote = (vote: 1 | -1) => {
+    onUpvote(feed.id, complaint?.issueId, vote);
   };
 
   const feedAddress =
@@ -356,27 +361,68 @@ export default function ComplaintFeedCard({
         )}
 
         {/* 3. FOOTER ACTIONS */}
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
-          <div className="flex items-center space-x-4 sm:space-x-6">
+        <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/50 dark:bg-slate-900/50">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-5">
             <button
-              onClick={handleLike}
-              className={`flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold transition-colors active:scale-95 ${
-                isLiked
+              type="button"
+              onClick={() => handleVote(1)}
+              aria-pressed={userVote === 1}
+              className={`flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold transition-colors active:scale-95 cursor-pointer ${
+                userVote === 1
                   ? "text-primary"
                   : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
               }`}
             >
               <div
-                className={`p-1.5 sm:p-2 rounded-xl transition-colors ${isLiked ? "bg-orange-500/10" : "bg-transparent"}`}
+                className={`p-1.5 sm:p-2 rounded-xl transition-colors ${userVote === 1 ? "bg-orange-500/10" : "bg-transparent"}`}
               >
-                <ThumbsUp size={18} className={isLiked ? "fill-primary" : ""} />
+                <ThumbsUp
+                  size={18}
+                  className={userVote === 1 ? "fill-primary" : ""}
+                />
               </div>
-              <span>{feed.likesCount + (isLiked ? 1 : 0)} Upvotes</span>
+              <span>{upvotesCount} Upvotes</span>
             </button>
 
             <button
+              type="button"
+              onClick={() => handleVote(-1)}
+              aria-pressed={userVote === -1}
+              aria-label="Downvote complaint"
+              className={`flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold transition-colors active:scale-95 cursor-pointer ${
+                userVote === -1
+                  ? "text-rose-500"
+                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+              }`}
+            >
+              <div
+                className={`p-1.5 sm:p-2 rounded-xl transition-colors ${userVote === -1 ? "bg-rose-500/10" : "bg-transparent"}`}
+              >
+                <ThumbsDown
+                  size={18}
+                  className={userVote === -1 ? "fill-rose-500" : ""}
+                />
+              </div>
+              <span>{downvotesCount} Downvotes</span>
+            </button>
+
+            <span
+              title="Net public feedback score"
+              className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-extrabold border ${
+                netScore > 0
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                  : netScore < 0
+                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                    : "bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-slate-200/80 dark:border-slate-700/80"
+              }`}
+            >
+              Net {netScore > 0 ? `+${netScore}` : netScore}
+            </span>
+
+            <button
+              type="button"
               onClick={() => onComment(feed.id)}
-              className="flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors active:scale-95"
+              className="flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors active:scale-95 cursor-pointer"
             >
               <div className="p-1.5 sm:p-2 rounded-xl bg-transparent">
                 <MessageSquare size={18} />
@@ -386,8 +432,9 @@ export default function ComplaintFeedCard({
           </div>
 
           <button
+            type="button"
             onClick={() => onShare(feed.id)}
-            className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold transition-colors active:scale-95 shadow-sm"
+            className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold transition-colors active:scale-95 shadow-sm shrink-0 cursor-pointer"
           >
             <Share2 size={18} />
           </button>

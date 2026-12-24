@@ -26,6 +26,7 @@ model Complaint {
   devicePlatform  String?  @default("Web") @map("device_platform") // Future-proofing
 
   upvotes         Int      @default(0)
+  downvotes       Int      @default(0)
   upvotesList     ComplaintUpvote[]
 
   createdAt     DateTime @default(now()) @map("created_at")
@@ -41,6 +42,7 @@ model ComplaintUpvote {
   id          String   @id @default(cuid())
   complaintId String   @map("complaint_id") // Foreign key to Complaint
   userId      String   @map("user_id") // Foreign key to User
+  value       Int      @default(1) // 1 = upvote, -1 = downvote
   createdAt   DateTime @default(now()) @map("created_at")
 
   complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)

@@ -60,6 +60,30 @@ export function mapPrismaVolunteerToVolunteer(v: any): Volunteer {
   };
 }
 
+export function redactVolunteerForGuest(v: Volunteer): Volunteer {
+  return {
+    ...v,
+    userId: "",
+    dob: undefined,
+    contact: {
+      ...v.contact,
+      mobile: "",
+      whatsapp: "",
+      showPhonePublic: false,
+    },
+    emergencyContact: {
+      name: "",
+      phone: "",
+      relationship: "",
+    },
+    health: {
+      bloodGroup: "",
+      willDonateBlood: false,
+      fitness: v.health.fitness,
+    },
+  };
+}
+
 export async function getDbVolunteers(): Promise<Volunteer[]> {
   try {
     const list = await prisma.volunteer.findMany({

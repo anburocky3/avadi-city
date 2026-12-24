@@ -5,6 +5,7 @@ import { getAuthenticatedSession, parseJsonBody, parseWardParam } from "@/lib/ap
 import {
   getDbVolunteers,
   mapPrismaVolunteerToVolunteer,
+  redactVolunteerForGuest,
 } from "@/lib/volunteer-db";
 import { VolunteerFormData } from "@/types/volunteer";
 
@@ -18,13 +19,20 @@ export async function GET(request: Request) {
     const ward = searchParams.get("ward");
     const userId = searchParams.get("userId");
 
+    const session = await getAuthenticatedSession();
+    const isAuthenticated = Boolean(session?.userId);
     const volunteers = await getDbVolunteers();
 
     let filtered = volunteers;
+    if (!isAuthenticated) {
+      filtered = filtered
+        .filter((v) => v.status === "approved")
+        .map(redactVolunteerForGuest);
+    }
     if (ward && ward !== "all") {
       filtered = filtered.filter((v) => String(v.ward) === String(ward));
     }
-    if (userId) {
+    if (userId && isAuthenticated) {
       filtered = filtered.filter((v) => v.userId === userId);
     }
 

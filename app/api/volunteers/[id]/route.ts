@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { isUserAdmin, verifyAuthToken } from "@/lib/auth";
-import { mapPrismaVolunteerToVolunteer } from "@/lib/volunteer-db";
+import {
+  mapPrismaVolunteerToVolunteer,
+  redactVolunteerForGuest,
+} from "@/lib/volunteer-db";
 
 async function getAuthorizedVolunteerActor() {
   const cookieStore = await cookies();
@@ -51,7 +54,18 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(mapPrismaVolunteerToVolunteer(volunteer), {
+    const actor = await getAuthorizedVolunteerActor();
+    const mapped = mapPrismaVolunteerToVolunteer(volunteer);
+    if (!actor && mapped.status !== "approved") {
+      return NextResponse.json(
+        { error: "Volunteer not found" },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json(
+      actor ? mapped : redactVolunteerForGuest(mapped),
+      {
       status: 200,
       headers: {
         "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",

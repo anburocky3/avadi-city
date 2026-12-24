@@ -19,6 +19,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import type { Route } from "next";
 import useToast from "@/hooks/useToast";
+import { getSafeRedirectPath } from "@/lib/guest-access";
 
 // Safe JSON parser: guards against HTML error pages returned by server/proxy.
 // Returns parsed body or throws a classified error without leaking raw messages.
@@ -161,7 +162,11 @@ export default function LoginPage() {
         await queryClient.invalidateQueries({ queryKey: ["authUser"] });
       }
 
-      router.push("/dashboard");
+      const rawRedirect =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("redirect")
+          : null;
+      router.push(getSafeRedirectPath(rawRedirect, "/dashboard") as Route);
       router.refresh();
     } catch (err: any) {
       toast.error(friendlyMessage(err));
@@ -282,14 +287,36 @@ export default function LoginPage() {
                   </div>
                 </form>
 
-                <div className="text-center pt-2">
+                <div className="text-center pt-2 space-y-2">
                   <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                     Don&apos;t have an account?{" "}
                     <Link
                       href="/get-started"
+                      onClick={(e) => {
+                        const rawRedirect = new URLSearchParams(
+                          window.location.search,
+                        ).get("redirect");
+                        if (rawRedirect) {
+                          e.preventDefault();
+                          router.push(
+                            `/get-started?redirect=${encodeURIComponent(
+                              getSafeRedirectPath(rawRedirect),
+                            )}` as Route,
+                          );
+                        }
+                      }}
                       className="text-primary font-bold hover:underline"
                     >
                       Register now
+                    </Link>
+                  </p>
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Just browsing?{" "}
+                    <Link
+                      href="/dashboard"
+                      className="text-slate-700 dark:text-slate-200 font-bold hover:text-primary hover:underline"
+                    >
+                      Continue as Guest
                     </Link>
                   </p>
                 </div>

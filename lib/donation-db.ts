@@ -48,6 +48,20 @@ export function mapPrismaDonationToDonation(d: any): DonationRequest {
   };
 }
 
+export function redactDonationForGuest(d: DonationRequest): DonationRequest {
+  return {
+    ...d,
+    createdBy: "",
+    contact: {
+      name: d.contact.name,
+      phone: "",
+      whatsapp: "",
+    },
+    reports: [],
+    supportingProof: null,
+  };
+}
+
 export async function getDbDonations(): Promise<DonationRequest[]> {
   try {
     const list = await prisma.donationRequest.findMany({

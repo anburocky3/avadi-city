@@ -4,7 +4,11 @@ import { verifyAuthToken } from "@/lib/auth";
 import { cookies } from "next/headers";
 import { BUCKET_NAME, PUBLIC_R2_DOMAIN, r2Client } from "@/lib/r2";
 import { DeleteObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { parseSafeBase64RasterImage, parseWardParam } from "@/lib/api-utils";
+import {
+  getAuthenticatedSession,
+  parseSafeBase64RasterImage,
+  parseWardParam,
+} from "@/lib/api-utils";
 
 // GET /api/feeds
 export async function GET(request: Request) {
@@ -13,23 +17,29 @@ export async function GET(request: Request) {
     const ward = searchParams.get("ward");
     const category = searchParams.get("category");
 
-    // 🟢 1. Get current logged-in user ID
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-    let currentUserId: string | null = null;
-
-    if (token) {
-      const payload = await verifyAuthToken(token);
-      if (payload?.userId) {
-        currentUserId = payload.userId;
-      }
-    }
+    // 🟢 1. Get current logged-in user ID (null in Guest Mode)
+    const session = await getAuthenticatedSession();
+    const currentUserId = session?.userId ?? null;
 
     const wardNum = parseWardParam(ward);
+    const isGuest = !currentUserId;
+    const guestRestrictions = isGuest
+      ? {
+          isEmergency: false,
+          complaintId: null,
+          NOT: {
+            category: {
+              in: ["Blood Request", "blood request", "Complaint", "complaint", "Emergency", "emergency"],
+            },
+          },
+        }
+      : {};
+
     const feeds = await prisma.feed.findMany({
       where: {
         ...(wardNum !== null ? { ward: wardNum } : {}),
         ...(category ? { category: { equals: category } } : {}),
+        ...guestRestrictions,
       },
       include: {
         author: {
@@ -41,7 +51,16 @@ export async function GET(request: Request) {
             isVerified: true,
           },
         },
-        complaint: true,
+        complaint: currentUserId
+          ? {
+              include: {
+                upvotesList: {
+                  where: { userId: currentUserId },
+                  select: { value: true },
+                },
+              },
+            }
+          : true,
         comments: {
           include: {
             user: {
@@ -109,41 +128,55 @@ export async function GET(request: Request) {
 
         return {
           ...feed,
+          authorId: isGuest ? "" : feed.authorId,
           ward: effectiveWard,
           authorName: feed.author?.name || "Avadi Resident",
           authorAvatar: feed.author?.avatar || "/default-avatar.png",
           authorWard: feed.author?.wardNumber,
-          authorStreet: feed.author?.streetName,
+          authorStreet: isGuest ? undefined : feed.author?.streetName,
           isAuthorVerified: feed.author?.isVerified || false,
           likes: feed.likesCount,
           // If feed.likes returned an array with at least 1 item, YOU liked this post!
           likedByMe: Array.isArray(feed.likes) && feed.likes.length > 0,
-          complaint: feed.complaint
-            ? {
-                ...feed.complaint,
-                address:
-                  feed.complaint.address &&
-                  feed.complaint.address.trim() !== "" &&
-                  feed.complaint.address !== "Selected Location"
-                    ? feed.complaint.address
-                    : `Ward ${feed.complaint.incidentWard || feed.ward}, Avadi`,
-                description: feed.complaint.description
-                  ? feed.complaint.description.replace(
-                      /Location:\s*Selected Location\.?/gi,
-                      `Location: ${feed.complaint.address && feed.complaint.address !== "Selected Location" ? feed.complaint.address : `Ward ${feed.complaint.incidentWard || feed.ward}, Avadi`}.`,
-                    )
-                  : feed.complaint.description,
-                title: feed.complaint.title
-                  ? feed.complaint.title.replace(
-                      /Selected Location/g,
-                      feed.complaint.address &&
-                        feed.complaint.address !== "Selected Location"
-                        ? feed.complaint.address
-                        : `Ward ${feed.complaint.incidentWard || feed.ward}, Avadi`,
-                    )
-                  : feed.complaint.title,
-              }
-            : null,
+          complaint:
+            isGuest || !feed.complaint
+              ? null
+              : (() => {
+                  const { upvotesList, ...complaintRest } =
+                    feed.complaint as typeof feed.complaint & {
+                      upvotesList?: Array<{ value: number }>;
+                    };
+                  const rawVote = upvotesList?.[0]?.value;
+                  const userVote: 1 | -1 | 0 =
+                    rawVote === 1 ? 1 : rawVote === -1 ? -1 : 0;
+
+                  return {
+                    ...complaintRest,
+                    downvotes: complaintRest.downvotes ?? 0,
+                    userVote,
+                    address:
+                      complaintRest.address &&
+                      complaintRest.address.trim() !== "" &&
+                      complaintRest.address !== "Selected Location"
+                        ? complaintRest.address
+                        : `Ward ${complaintRest.incidentWard || feed.ward}, Avadi`,
+                    description: complaintRest.description
+                      ? complaintRest.description.replace(
+                          /Location:\s*Selected Location\.?/gi,
+                          `Location: ${complaintRest.address && complaintRest.address !== "Selected Location" ? complaintRest.address : `Ward ${complaintRest.incidentWard || feed.ward}, Avadi`}.`,
+                        )
+                      : complaintRest.description,
+                    title: complaintRest.title
+                      ? complaintRest.title.replace(
+                          /Selected Location/g,
+                          complaintRest.address &&
+                            complaintRest.address !== "Selected Location"
+                            ? complaintRest.address
+                            : `Ward ${complaintRest.incidentWard || feed.ward}, Avadi`,
+                        )
+                      : complaintRest.title,
+                  };
+                })(),
           comments: feed.comments.map((c: any) => ({
             ...c,
             author: c.user?.name || c.author || "Resident",
@@ -169,17 +202,9 @@ export async function GET(request: Request) {
 // POST /api/feeds
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("avadi_session")?.value;
-
-    if (!token) {
-      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-    }
-
-    const payload = await verifyAuthToken(token);
-
+    const payload = await getAuthenticatedSession();
     if (!payload || !payload.userId) {
-      return NextResponse.json({ message: "Invalid session" }, { status: 401 });
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
     const body = await request.json();

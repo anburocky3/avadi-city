@@ -25,10 +25,12 @@ import { useWardAdminProfile } from "@/hooks/useWardAdminProfile";
 import { OfficialAdminData, OFFICIALS_DIRECTORY } from "@/data/officialsData";
 import { ComplaintGuideSteps } from "@/features/complaints/components/complaint-guide-steps";
 import { useWard } from "@/features/ward";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 
 export default function ComplaintsOverviewClient() {
   const router = useRouter();
-  const { activeWard } = useWard();
+  const { activeWard, isAuthenticated } = useWard();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const wardAdminProfile = useWardAdminProfile();
 
   const [isGovtServicesModalOpen, setIsGovtServicesModalOpen] =
@@ -70,18 +72,30 @@ export default function ComplaintsOverviewClient() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
               {
-                name: "Report Issue",
+                name: "Report",
                 desc: "Log local problems like garbage, water, roads, or streetlights and get a tracking ID.",
                 icon: PlusCircle,
                 badgeBg: "from-orange-500 to-amber-500",
-                action: () => router.push("/complaints/report"),
+                action: () => {
+                  if (!isAuthenticated) {
+                    openGuestPrompt("/complaints/report");
+                    return;
+                  }
+                  router.push("/complaints/report");
+                },
               },
               {
                 name: "My Complaints",
                 desc: "Track active status updates, zonal officer replies, and resolution proof photos.",
                 icon: FileText,
                 badgeBg: "from-teal-500 to-emerald-600",
-                action: () => router.push("/complaints/active"),
+                action: () => {
+                  if (!isAuthenticated) {
+                    openGuestPrompt("/complaints/active");
+                    return;
+                  }
+                  router.push("/complaints/active");
+                },
               },
               {
                 name: "Govt e-Services",
@@ -274,7 +288,13 @@ export default function ComplaintsOverviewClient() {
 
       {/* Floating Plus Button to Report Issue */}
       <button
-        onClick={() => router.push("/complaints/report")}
+        onClick={() => {
+          if (!isAuthenticated) {
+            openGuestPrompt("/complaints/report");
+            return;
+          }
+          router.push("/complaints/report");
+        }}
         className="fixed bottom-20 right-4 z-40 md:absolute md:bottom-auto md:top-0 md:right-0 md:mt-1 w-14 h-14 rounded-full bg-primary hover:bg-orange-600 text-white flex items-center justify-center shadow-xl hover:shadow-2xl active:scale-95 transition-all cursor-pointer"
       >
         <Plus size={26} />

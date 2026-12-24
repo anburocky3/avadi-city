@@ -8,7 +8,7 @@ const globalForPrisma = globalThis as unknown as {
   prismaSchemaVersion?: string;
 };
 
-const PRISMA_SCHEMA_VERSION = "2026-12-12-user-location";
+const PRISMA_SCHEMA_VERSION = "2026-12-23-complaint-votes";
 
 // 2. Function to instantiate the client and pool
 function createPrismaClient() {

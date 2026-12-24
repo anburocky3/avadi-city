@@ -33,6 +33,8 @@ import type { Route } from "next";
 // Adjust import paths according to your folder structure
 import { useWard } from "@/context/wardContext";
 import { Modal } from "@/components/shared-components";
+import { isProtectedAppRoute } from "@/lib/guest-access";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 
 const WardSelector = dynamic(
   () => import("../ward-selector").then((mod) => mod.WardSelector),
@@ -91,11 +93,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     logout,
     activeWard,
     authUser,
+    isAuthenticated,
     isLoadingAuth,
     alerts = [],
     readAlerts = [],
     dismissedAlerts = [],
   } = useWard();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   // Calculate unread alerts
   const unreadAlertsCount = alerts.filter(
@@ -260,7 +264,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Link
                     key={item.path}
                     href={item.path}
-                    onClick={onClose}
+                    onClick={(e) => {
+                      if (!isAuthenticated && isProtectedAppRoute(item.path)) {
+                        e.preventDefault();
+                        if (onClose) onClose();
+                        openGuestPrompt(item.path);
+                        return;
+                      }
+                      onClose();
+                    }}
                     title={item.name}
                     aria-label={item.name}
                     className={`flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center ps-8" : ""} ${
@@ -305,7 +317,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Link
                     key={item.path}
                     href={item.path}
-                    onClick={onClose}
+                    onClick={(e) => {
+                      if (!isAuthenticated && isProtectedAppRoute(item.path)) {
+                        e.preventDefault();
+                        if (onClose) onClose();
+                        openGuestPrompt(item.path);
+                        return;
+                      }
+                      onClose();
+                    }}
                     title={item.name}
                     aria-label={item.name}
                     className={`flex items-center justify-between px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center ps-8" : ""} ${
@@ -334,18 +354,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="pt-2 border-t border-slate-100 dark:border-slate-900">
-            <button
-              onClick={async () => {
-                await logout();
-                if (onClose) onClose();
-              }}
-              title={t("logout")}
-              aria-label={t("logout")}
-              className={`w-full flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all cursor-pointer text-left active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center p-0" : ""}`}
-            >
-              <LogOut size={18} className="shrink-0" />
-              <span className={isCollapsed ? "hidden" : ""}>{t("logout")}</span>
-            </button>
+            {isAuthenticated ? (
+              <button
+                onClick={async () => {
+                  await logout();
+                  if (onClose) onClose();
+                }}
+                title={t("logout")}
+                aria-label={t("logout")}
+                className={`w-full flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all cursor-pointer text-left active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center p-0" : ""}`}
+              >
+                <LogOut size={18} className="shrink-0" />
+                <span className={isCollapsed ? "hidden" : ""}>{t("logout")}</span>
+              </button>
+            ) : (
+              <Link
+                href="/login"
+                onClick={onClose}
+                title="Sign In"
+                aria-label="Sign In"
+                className={`w-full flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold text-primary hover:bg-orange-50 dark:hover:bg-orange-950/30 transition-all cursor-pointer text-left active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center p-0" : ""}`}
+              >
+                <User size={18} className="shrink-0" />
+                <span className={isCollapsed ? "hidden" : ""}>Sign In / Register</span>
+              </Link>
+            )}
           </div>
         </div>
 
@@ -364,7 +397,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <span>{authUser?.name?.charAt(0)}</span>
+                <span>{authUser?.name?.charAt(0) || "G"}</span>
               )}
             </div>
             <div className={isCollapsed ? "hidden" : "flex flex-col"}>
@@ -372,30 +405,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {isLoadingAuth ? (
                   <span className="block h-3 w-20 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
                 ) : (
-                  authUser?.name || "Resident"
+                  authUser?.name || "Guest Mode"
                 )}
               </span>
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Ward {activeWard.id}
+                {isAuthenticated ? `Ward ${activeWard.id}` : "Public Access"}
               </span>
             </div>
           </div>
 
-          <div
-            className={isCollapsed ? "hidden" : "flex items-center space-x-1.5"}
-          >
-            <motion.button
-              whileTap={{ scale: 0.9 }}
-              onClick={async () => {
-                await logout();
-                if (onClose) onClose();
-              }}
-              className="w-full flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all cursor-pointer text-left active:scale-95"
-              aria-label="Toggle theme"
+          {isAuthenticated && (
+            <div
+              className={isCollapsed ? "hidden" : "flex items-center space-x-1.5"}
             >
-              <LogOut size={18} className="shrink-0" />
-            </motion.button>
-          </div>
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                onClick={async () => {
+                  await logout();
+                  if (onClose) onClose();
+                }}
+                className="w-full flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all cursor-pointer text-left active:scale-95"
+                aria-label="Logout"
+              >
+                <LogOut size={18} className="shrink-0" />
+              </motion.button>
+            </div>
+          )}
         </div>
       </motion.aside>
 

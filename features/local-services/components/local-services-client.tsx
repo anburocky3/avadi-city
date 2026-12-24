@@ -29,6 +29,8 @@ import { motion, AnimatePresence } from "framer-motion";
 // Shared components path mapping
 import { Card, Badge, Modal, EmptyState } from "@/components/shared-components";
 import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
+import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import type { ServiceProvider } from "@/features/local-services/types";
 
 export interface ServiceCategory {
@@ -190,6 +192,8 @@ export const ServicesClient: React.FC<ServicesClientProps> = ({
   const locale = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   // Local state initialized with server props
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -268,6 +272,12 @@ export const ServicesClient: React.FC<ServicesClientProps> = ({
 
         <Link
           href="/local-services/register"
+          onClick={(e) => {
+            if (!isAuthenticated) {
+              e.preventDefault();
+              openGuestPrompt("/local-services/register");
+            }
+          }}
           className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-primary hover:bg-orange-600 text-white rounded-xl text-xs font-bold transition shadow-sm hover:shadow shrink-0 cursor-pointer active:scale-95"
         >
           <UserPlus size={16} />

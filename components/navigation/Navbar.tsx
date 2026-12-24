@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
   Sun,
@@ -24,6 +24,7 @@ import { useTheme } from "@teispace/next-themes/client";
 
 // Component imports
 import { Modal } from "@/components/shared-components";
+import { getSafeRedirectPath } from "@/lib/guest-access";
 
 const WardSelector = dynamic(
   () => import("../ward-selector").then((mod) => mod.WardSelector),
@@ -36,6 +37,9 @@ export interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
   const router = useRouter();
+  const pathname = usePathname();
+  const loginHref = `/login?redirect=${encodeURIComponent(getSafeRedirectPath(pathname, "/dashboard"))}`;
+  const registerHref = `/get-started?redirect=${encodeURIComponent(getSafeRedirectPath(pathname, "/dashboard"))}`;
 
   // 1. Single unified hook call extracting Auth & Civic state
   const {
@@ -278,13 +282,24 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
               )}
             </div>
           ) : (
-            /* Unauthenticated Guest CTA */
-            <Link
-              href="/get-started"
-              className="px-4 py-2 sm:py-2.5 rounded-xl bg-primary hover:bg-orange-600 text-white font-extrabold text-xs transition shadow-sm active:scale-95 shrink-0"
-            >
-              Sign In
-            </Link>
+            /* Unauthenticated Guest Mode Indicator & Sign In / Register CTAs */
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <span className="inline-flex items-center px-2 sm:px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-[10px] sm:text-[11px] font-extrabold tracking-wide whitespace-nowrap">
+                Guest Mode
+              </span>
+              <Link
+                href={loginHref as any}
+                className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-primary hover:bg-orange-600 text-white font-extrabold text-[11px] sm:text-xs transition shadow-sm active:scale-95 shrink-0 whitespace-nowrap"
+              >
+                Sign In
+              </Link>
+              <Link
+                href={registerHref as any}
+                className="hidden sm:inline-flex px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-bold text-xs transition active:scale-95 shrink-0 whitespace-nowrap"
+              >
+                Register
+              </Link>
+            </div>
           )}
         </div>
       </header>

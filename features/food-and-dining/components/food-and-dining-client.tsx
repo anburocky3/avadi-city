@@ -33,6 +33,7 @@ import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import { wards as allWardsData } from "@/data/wards";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useWard } from "@/features/ward";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import { FilterFoodCategory, FoodSpot } from "../types";
 import { IceCreamSymbol, NonVegSymbol, VegSymbol } from "./food-icons";
 
@@ -80,6 +81,7 @@ export const FoodClient: React.FC<FoodClientProps> = ({
 }) => {
   const { activeWard } = useWard();
   const { isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const router = useRouter();
   const t = useTranslations();
   const toast = useToast();
@@ -204,8 +206,7 @@ export const FoodClient: React.FC<FoodClientProps> = ({
     e.stopPropagation();
 
     if (!isAuthenticated) {
-      toast.error("Please sign in to save your favorite food spots.");
-      router.push("/login?redirect=/food-and-dining");
+      openGuestPrompt("/food-and-dining");
       return;
     }
 
@@ -472,7 +473,7 @@ export const FoodClient: React.FC<FoodClientProps> = ({
         <button
           onClick={() => {
             if (!isAuthenticated) {
-              router.push("/login?redirect=/food-and-dining/create");
+              openGuestPrompt("/food-and-dining/create");
               return;
             }
             router.push("/food-and-dining/create");
@@ -851,7 +852,13 @@ export const FoodClient: React.FC<FoodClientProps> = ({
                 title="No Food & Dining Listings Yet"
                 description="Approved restaurants, cafes, and local eateries from the community will appear here once added."
                 actionText="Add a Food Spot"
-                onAction={() => router.push("/food-and-dining/create")}
+                onAction={() => {
+            if (!isAuthenticated) {
+              openGuestPrompt("/food-and-dining/create");
+              return;
+            }
+            router.push("/food-and-dining/create");
+          }}
               />
             </motion.div>
           ) : filteredSpots.length > 0 ? (

@@ -140,6 +140,13 @@ export async function submitSupportTicket(
       // Cookies store unavailable
     }
 
+    if (!userId) {
+      return {
+        success: false,
+        error: "Please sign in to submit a support ticket.",
+      };
+    }
+
     // 2. Extract payload fields
     let rawData: Record<string, unknown> = {};
     let screenshotFileOrBase64: File | string | null = null;

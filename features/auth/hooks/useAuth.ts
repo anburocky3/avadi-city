@@ -9,15 +9,7 @@ import {
   UpdateProfilePayload,
 } from "@/features/auth/services/auth.service";
 import { AuthUser } from "@/features/auth/types";
-
-const PUBLIC_ROUTES = [
-  "/",
-  "/login",
-  "/get-started",
-  "/forgot-password",
-  "/credits",
-  "/contact",
-];
+import { getSafeRedirectPath, isPublicAppRoute } from "@/lib/guest-access";
 
 export const useAuth = () => {
   const router = useRouter();
@@ -37,14 +29,15 @@ export const useAuth = () => {
 
   const isAuthenticated = Boolean(authUser);
 
-  // 2. Client-Side Security Guardrail
+  // 2. Client-Side Security Guardrail: allow public read-only routes, redirect protected ones
   useEffect(() => {
-    const isPublicRoute = PUBLIC_ROUTES.some(
-      (route) => pathname === route || pathname.startsWith(`${route}/`),
-    );
+    const isPublicRoute = isPublicAppRoute(pathname);
 
     if (!isLoadingAuth && !authUser && !isPublicRoute) {
-      router.replace("/login");
+      const search =
+        typeof window !== "undefined" ? window.location.search : "";
+      const target = getSafeRedirectPath(`${pathname}${search}`);
+      router.replace(`/login?redirect=${encodeURIComponent(target)}` as any);
     }
   }, [isLoadingAuth, authUser, pathname, router]);
 
