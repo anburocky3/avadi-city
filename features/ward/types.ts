@@ -48,6 +48,8 @@ export interface Feed {
     lat: number;
     lng: number;
     upvotes: number;
+    downvotes?: number;
+    userVote?: 1 | -1 | 0;
   } | null;
 }
 
@@ -60,6 +62,8 @@ export interface Complaint {
   status: "Resolved" | "In Progress" | "Acknowledged" | string;
   imageUrl?: string;
   upvotes: number;
+  downvotes?: number;
+  userVote?: 1 | -1 | 0;
   author?: string;
   issueId?: string;
   lat?: number;
@@ -96,7 +100,10 @@ export interface WardContextType {
   isLoadingComplaints: boolean;
   isComplaintsError?: boolean;
   refreshComplaints?: () => Promise<void>;
-  upvoteComplaint: (complaintId: string | number) => Promise<void>;
+  upvoteComplaint: (
+    complaintId: string | number,
+    vote?: 1 | -1,
+  ) => Promise<void>;
   volunteers: Array<{ name: string; [key: string]: any }>;
   addVolunteer: (newVolunteer: Partial<{ name: string; [key: string]: any }>) => Promise<boolean>;
   bloodGroup: string;

@@ -37,6 +37,7 @@ import {
   parsePropertySlug,
 } from "@/lib/rental-slugs";
 import { useWard } from "@/features/ward";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 
 export type { RentalProperty } from "@/types/rental";
@@ -54,7 +55,8 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
 }) => {
   const router = useRouter();
   const t = useTranslations("rentals");
-  const { activeWard } = useWard();
+  const { activeWard, isAuthenticated } = useWard();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   // State
   const [rentalList, setRentalList] =
@@ -462,6 +464,12 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
         <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
           <Link
             href="/rentals/post"
+            onClick={(e) => {
+              if (!isAuthenticated) {
+                e.preventDefault();
+                openGuestPrompt("/rentals/post");
+              }
+            }}
             className="px-4 py-2.5 bg-primary hover:bg-orange-600 active:scale-95 text-white rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 shadow-md shadow-primary/20 group cursor-pointer"
           >
             <Plus
@@ -601,7 +609,13 @@ export const RentalsClient: React.FC<RentalsClientProps> = ({
             title="No Properties Listed Yet"
             description="Genuine rental, commercial, PG, and sale listings from the community will appear here once posted."
             actionText="Post a Property"
-            onAction={() => router.push("/rentals/post")}
+            onAction={() => {
+              if (!isAuthenticated) {
+                openGuestPrompt("/rentals/post");
+                return;
+              }
+              router.push("/rentals/post");
+            }}
           />
         ) : filteredRentals.length > 0 ? (
           filteredRentals.map((rental) => {

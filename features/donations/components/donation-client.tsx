@@ -15,6 +15,7 @@ import { EmptyState, SkeletonLoader } from "@/components/shared-components";
 import { DonationFeed } from "@/components/donation/DonationFeed";
 import { CreateDonationModal } from "@/components/donation/CreateDonationModal";
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 
 // Re-export for page.tsx compatibility
 export type DonationCause = DonationRequest;
@@ -23,7 +24,8 @@ export const DonationClient = () => {
   const router = useRouter();
   const t = useTranslations("volunteers");
   const { activeWard } = useWard();
-  const { authUser } = useAuth();
+  const { authUser, isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   const [donationsList, setDonationsList] = useState<DonationRequest[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -89,6 +91,10 @@ export const DonationClient = () => {
         <button
           type="button"
           onClick={() => {
+            if (!isAuthenticated) {
+              openGuestPrompt("/donations/request");
+              return;
+            }
             router.push("/donations/request");
           }}
           className="px-4 py-2.5 bg-primary hover:bg-orange-600 text-white rounded-xl text-xs font-black shadow-md hover:shadow-lg transition flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
@@ -117,17 +123,31 @@ export const DonationClient = () => {
             title="No Donation Requests Yet"
             description="Genuine community relief and charity requests from Avadi residents will appear here once submitted."
             actionText="+ Request Donation"
-            onAction={() => router.push("/donations/request")}
+            onAction={() => {
+              if (!isAuthenticated) {
+                openGuestPrompt("/donations/request");
+                return;
+              }
+              router.push("/donations/request");
+            }}
           />
         ) : (
           <DonationFeed
             requests={donationsList}
-            currentUserId={authUser?.id || "user-avadi-citizen"}
+            currentUserId={authUser?.id || ""}
             authUser={authUser}
             onCreateNew={() => {
+              if (!isAuthenticated) {
+                openGuestPrompt("/donations/request");
+                return;
+              }
               router.push("/donations/request");
             }}
             onEdit={(req) => {
+              if (!isAuthenticated) {
+                openGuestPrompt(`/donations/request?edit=${encodeURIComponent(req.id)}`);
+                return;
+              }
               router.push(
                 `/donations/request?edit=${encodeURIComponent(req.id)}`,
               );

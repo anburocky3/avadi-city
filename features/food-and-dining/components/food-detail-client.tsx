@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import useToast from "@/hooks/useToast";
 import { timeAgo } from "@/utils/helper";
 import { isShopOpenNow } from "@/lib/food-discovery";
@@ -62,6 +63,7 @@ export const FoodDetailClient: React.FC<FoodDetailClientProps> = ({
 }) => {
   const router = useRouter();
   const { isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const toast = useToast();
 
   const [activeImage, setActiveImage] = useState<string>(spot.imageUrl);
@@ -273,8 +275,7 @@ export const FoodDetailClient: React.FC<FoodDetailClientProps> = ({
 
   const handleToggleFavorite = async () => {
     if (!isAuthenticated) {
-      toast.error("Please sign in to save your favorite food spots.");
-      router.push(`/login?redirect=/food-and-dining/${canonicalSlug}`);
+      openGuestPrompt(`/food-and-dining/${canonicalSlug}`);
       return;
     }
 
@@ -367,8 +368,7 @@ export const FoodDetailClient: React.FC<FoodDetailClientProps> = ({
     e.preventDefault();
 
     if (!isAuthenticated) {
-      toast.error("Please log in before submitting a review.");
-      router.push(`/login?redirect=/food-and-dining/${canonicalSlug}`);
+      openGuestPrompt(`/food-and-dining/${canonicalSlug}`);
       return;
     }
 

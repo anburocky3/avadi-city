@@ -26,6 +26,8 @@ export interface Feed {
     lat: number;
     lng: number;
     upvotes: number;
+    downvotes?: number;
+    userVote?: 1 | -1 | 0;
   } | null;
 }
 

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Sidebar from "@/components/navigation/Sidebar"; // Adjust path if needed
 import Navbar from "@/components/navigation/Navbar";
 import BottomTabBar from "@/components/navigation/BottomTabBar";
+import GuestAuthModal from "@/features/auth/components/guest-auth-modal";
 
 export interface AppShellProps {
   children: React.ReactNode;
@@ -44,6 +45,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         {/* Mobile bottom tabs menu: Home, Ward Feed, Explore, SOS, Profile */}
         <BottomTabBar />
       </div>
+
+      <GuestAuthModal />
     </div>
   );
 };

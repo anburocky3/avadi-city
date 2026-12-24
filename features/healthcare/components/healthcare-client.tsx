@@ -49,6 +49,7 @@ import {
   FacilityOpenStatus,
 } from "@/lib/healthcare-discovery";
 import { authService } from "@/features/auth/services/auth.service";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import {
   ALL_AVADI_STREETS,
   AVADI_WARD_COORDINATES,
@@ -322,6 +323,7 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
 }) => {
   const router = useRouter();
   const t = useTranslations("healthcare");
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
 
   const { data: authUser } = useQuery({
     queryKey: ["authUser"],
@@ -616,6 +618,12 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
         {/* New Facilities Action - Orange Theme Style */}
         <Link
           href="/healthcare/create"
+          onClick={(e) => {
+            if (!authUser) {
+              e.preventDefault();
+              openGuestPrompt("/healthcare/create");
+            }
+          }}
           className="px-3.5 py-2 sm:px-4 sm:py-2.5 bg-primary hover:bg-orange-600 text-white font-extrabold rounded-2xl text-xs sm:text-sm shadow-md transition flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-98"
         >
           <Plus size={16} />
@@ -1006,7 +1014,13 @@ export const HealthcareClient: React.FC<HealthcareClientProps> = ({
                 title="No Healthcare Facilities Listed Yet"
                 description="Approved hospitals, clinics, pharmacies, and diagnostics centres in Avadi will appear here once submitted."
                 actionText="Add Healthcare Facility"
-                onAction={() => router.push("/healthcare/create")}
+                onAction={() => {
+                  if (!authUser) {
+                    openGuestPrompt("/healthcare/create");
+                    return;
+                  }
+                  router.push("/healthcare/create");
+                }}
               />
             </motion.div>
           ) : filteredFacilities.length > 0 ? (

@@ -38,6 +38,7 @@ import {
   formatCardStreetStub,
 } from "@/utils/helper";
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import {
   DEFAULT_REVIEW_STATS,
   Place,
@@ -66,6 +67,7 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
   const searchParams = useSearchParams();
   const router = useRouter();
   const { isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const toast = useToast();
 
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -201,8 +203,7 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
     if (!selectedPlace) return;
 
     if (!isAuthenticated) {
-      toast.error("Please log in before submitting a review.");
-      router.push(`/login?redirect=/explore-places`);
+      openGuestPrompt("/explore-places");
       return;
     }
 
@@ -346,6 +347,12 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
         {/* Dedicated "+ Post Place" button linking to /explore-places/create */}
         <Link
           href="/explore-places/create"
+          onClick={(e) => {
+            if (!isAuthenticated) {
+              e.preventDefault();
+              openGuestPrompt("/explore-places/create");
+            }
+          }}
           className="px-3.5 py-2 sm:px-4 sm:py-2.5 bg-primary hover:bg-orange-600 text-white font-black rounded-2xl text-xs sm:text-sm shadow-md transition flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-98"
         >
           <Plus size={16} />
@@ -453,6 +460,12 @@ export const ExploreClient: React.FC<ExploreClientProps> = ({
             </p>
             <Link
               href="/explore-places/create"
+              onClick={(e) => {
+                if (!isAuthenticated) {
+                  e.preventDefault();
+                  openGuestPrompt("/explore-places/create");
+                }
+              }}
               className="px-5 py-2.5 bg-primary hover:bg-orange-600 text-white font-black rounded-2xl text-xs sm:text-sm shadow-md transition inline-flex items-center gap-1.5 cursor-pointer active:scale-98"
             >
               <Plus size={16} />

@@ -25,6 +25,7 @@ import {
 } from "@/types/donation";
 import { StatusBadge } from "@/components/volunteer/StatusBadge";
 import { ReportModal } from "./ReportModal";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import donationService from "@/services/donationService";
 import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import toast from "@/utils/toast";
@@ -738,7 +739,13 @@ export const DonationFeed: React.FC<DonationFeedProps> = ({
                   {/* Report action for fraud / spam */}
                   <button
                     type="button"
-                    onClick={() => setReportingRequest(req)}
+                    onClick={() => {
+                      if (!authUser) {
+                        useGuestPromptStore.getState().openGuestPrompt("/donations");
+                        return;
+                      }
+                      setReportingRequest(req);
+                    }}
                     className="text-slate-400 hover:text-rose-500 font-semibold flex items-center gap-1 transition cursor-pointer"
                   >
                     <Flag size={11} />

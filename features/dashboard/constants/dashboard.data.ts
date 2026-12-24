@@ -82,7 +82,7 @@ export const PLACE_SLIDES: PlaceSlide[] = [
 
 export const QUICK_SHORTCUTS: QuickShortcut[] = [
   {
-    name: "Report Issue",
+    name: "Complaint",
     path: "/complaints" as Route,
     icon: PlusCircle,
     desc: "Civic complaints & fixes",

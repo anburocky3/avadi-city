@@ -106,13 +106,32 @@ export default function LandingPage() {
                 One unified platform for your community news, civic safety, and
                 daily neighborhood needs across our municipality.
               </p>
-              <Link
-                href="/login"
-                className="w-full py-4 px-6 bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-2xl font-black shadow-lg shadow-emerald-600/20 hover:shadow-emerald-600/30 hover:-translate-y-0.5 active:scale-98 transition-all flex items-center justify-center space-x-2 text-sm sm:text-base cursor-pointer"
-              >
-                <span>Get Started Now</span>
-                <ArrowRight size={18} />
-              </Link>
+              <div className="w-full max-w-md space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Link
+                    href="/login"
+                    className="w-full py-3.5 px-5 bg-primary hover:bg-orange-600 text-white rounded-2xl font-black shadow-lg shadow-primary/25 hover:-translate-y-0.5 active:scale-98 transition-all flex items-center justify-center space-x-2 text-sm cursor-pointer"
+                  >
+                    <span>Sign In</span>
+                    <ArrowRight size={16} />
+                  </Link>
+                  <Link
+                    href="/get-started"
+                    className="w-full py-3.5 px-5 bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-2xl font-black shadow-lg shadow-emerald-600/20 hover:-translate-y-0.5 active:scale-98 transition-all flex items-center justify-center space-x-2 text-sm cursor-pointer"
+                  >
+                    <span>Register</span>
+                    <ArrowRight size={16} />
+                  </Link>
+                </div>
+
+                <Link
+                  href="/dashboard"
+                  className="w-full py-3.5 px-6 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-2xl font-bold shadow-xs hover:-translate-y-0.5 active:scale-98 transition-all flex items-center justify-center space-x-2 text-sm cursor-pointer"
+                >
+                  <span>Continue as Guest</span>
+                  <ArrowRight size={16} />
+                </Link>
+              </div>
             </>
           )}
         </div>

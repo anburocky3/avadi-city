@@ -34,6 +34,7 @@ import { Modal, EmptyState } from "@/components/shared-components";
 import useToast from "@/hooks/useToast";
 import { useWard } from "@/features/ward";
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import { formatCardLocality, formatCardStreetStub } from "@/utils/helper";
 import { toggleJobFeatured } from "@/features/jobs/services/jobs.service";
 import { useJobsDashboard } from "@/features/jobs/hooks/useJobsDashboard";
@@ -158,6 +159,7 @@ export const JobsClient: React.FC<JobsClientProps> = ({
   const t = useTranslations("jobs");
   const { activeWard } = useWard();
   const { authUser, isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const toast = useToast();
 
   const isAdmin = useMemo(() => {
@@ -392,6 +394,12 @@ export const JobsClient: React.FC<JobsClientProps> = ({
 
         <Link
           href="/jobs/create"
+          onClick={(e) => {
+            if (!isAuthenticated) {
+              e.preventDefault();
+              openGuestPrompt("/jobs/create");
+            }
+          }}
           className="px-4 py-2.5 bg-primary hover:bg-primary/90 text-white rounded-2xl text-xs font-black transition flex items-center justify-center space-x-1.5 shadow-md shrink-0 cursor-pointer"
         >
           <Plus size={16} className="stroke-3" />
@@ -706,6 +714,12 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                       ) : (
                         <Link
                           href={`/jobs/${job.id}/apply`}
+                          onClick={(e) => {
+                            if (!isAuthenticated) {
+                              e.preventDefault();
+                              openGuestPrompt(`/jobs/${job.id}/apply`);
+                            }
+                          }}
                           className="col-span-2 py-3 bg-primary hover:bg-primary/90 text-white rounded-2xl text-xs font-black transition flex items-center justify-center space-x-2 shadow-md hover:shadow-lg cursor-pointer"
                         >
                           <Send size={14} />
@@ -773,7 +787,13 @@ export const JobsClient: React.FC<JobsClientProps> = ({
                 title={t("emptyTitle")}
                 description={t("emptyDesc")}
                 actionText={t("postJobBtn")}
-                onAction={() => router.push("/jobs/create")}
+                onAction={() => {
+                  if (!isAuthenticated) {
+                    openGuestPrompt("/jobs/create");
+                    return;
+                  }
+                  router.push("/jobs/create");
+                }}
               />
             )}
           </div>

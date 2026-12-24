@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import {
   MapPin,
   ThumbsUp,
+  ThumbsDown,
   Check,
   AlertTriangle,
   ExternalLink,
@@ -14,6 +15,8 @@ import {
 import { Badge, Modal, EmptyState } from "@/components/shared-components";
 import { Complaint } from "@/context/wardContext";
 import { useComplaints } from "@/features/complaints/hooks/useComplaints";
+import { useAuth } from "@/features/auth/hooks/useAuth";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import { useRouter } from "next/navigation";
 import { reverseGeocodeAvadi } from "@/lib/wards";
 import { formatCardLocality } from "@/utils/helper";
@@ -26,6 +29,8 @@ export default function ComplaintList({
   emptyMessage: string;
 }) {
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const {
     upvoteComplaint,
     isLoadingComplaints,
@@ -35,7 +40,10 @@ export default function ComplaintList({
   const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(
     null,
   );
-  const [upvotingId, setUpvotingId] = useState<number | string | null>(null);
+  const [votingState, setVotingState] = useState<{
+    id: number | string;
+    vote: 1 | -1;
+  } | null>(null);
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
 
   useEffect(() => {
@@ -97,14 +105,19 @@ export default function ComplaintList({
     );
   }, [selectedComplaint, displayAddress]);
 
-  const handleUpvote = (
+  const handleVote = (
     id: number | string,
+    vote: 1 | -1,
     e: MouseEvent<HTMLButtonElement>,
   ) => {
     e.stopPropagation();
-    setUpvotingId(id);
-    upvoteComplaint(id);
-    setTimeout(() => setUpvotingId(null), 500);
+    if (!isAuthenticated) {
+      openGuestPrompt("/complaints/active");
+      return;
+    }
+    setVotingState({ id, vote });
+    void upvoteComplaint(id, vote);
+    setTimeout(() => setVotingState(null), 500);
   };
 
   const uniqueComplaints = React.useMemo(() => {
@@ -242,21 +255,75 @@ export default function ComplaintList({
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2 pl-1">
                 {cleanCardDescription}
               </p>
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs font-bold text-slate-500">
-                <button
-                  onClick={(e) => handleUpvote(complaint.id, e)}
-                  className="flex items-center space-x-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-orange-500/10 hover:text-orange-500 transition cursor-pointer text-xs font-extrabold active:scale-95"
-                >
-                  <ThumbsUp
-                    size={14}
-                    className={
-                      upvotingId === complaint.id
-                        ? "animate-bounce text-orange-500"
-                        : ""
-                    }
-                  />
-                  <span>{complaint.upvotes} Upvotes</span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs font-bold text-slate-500">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => handleVote(complaint.id, 1, e)}
+                    aria-pressed={complaint.userVote === 1}
+                    className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl transition cursor-pointer text-xs font-extrabold active:scale-95 ${
+                      complaint.userVote === 1
+                        ? "bg-orange-500/15 text-orange-600 dark:text-orange-400 border border-orange-500/30"
+                        : "bg-slate-100 dark:bg-slate-800 hover:bg-orange-500/10 hover:text-orange-500"
+                    }`}
+                  >
+                    <ThumbsUp
+                      size={14}
+                      className={
+                        votingState?.id === complaint.id &&
+                        votingState?.vote === 1
+                          ? "animate-bounce text-orange-500"
+                          : complaint.userVote === 1
+                            ? "fill-orange-500 text-orange-500"
+                            : ""
+                      }
+                    />
+                    <span>{complaint.upvotes} Upvotes</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => handleVote(complaint.id, -1, e)}
+                    aria-pressed={complaint.userVote === -1}
+                    className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl transition cursor-pointer text-xs font-extrabold active:scale-95 ${
+                      complaint.userVote === -1
+                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30"
+                        : "bg-slate-100 dark:bg-slate-800 hover:bg-rose-500/10 hover:text-rose-500"
+                    }`}
+                  >
+                    <ThumbsDown
+                      size={14}
+                      className={
+                        votingState?.id === complaint.id &&
+                        votingState?.vote === -1
+                          ? "animate-bounce text-rose-500"
+                          : complaint.userVote === -1
+                            ? "fill-rose-500 text-rose-500"
+                            : ""
+                      }
+                    />
+                    <span>{complaint.downvotes ?? 0} Downvotes</span>
+                  </button>
+                </div>
+
+                {(() => {
+                  const netScore =
+                    (complaint.upvotes ?? 0) - (complaint.downvotes ?? 0);
+                  return (
+                    <span
+                      title="Net feedback score"
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                        netScore > 0
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                          : netScore < 0
+                            ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                            : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700"
+                      }`}
+                    >
+                      Net {netScore > 0 ? `+${netScore}` : netScore}
+                    </span>
+                  );
+                })()}
               </div>
             </motion.div>
           );

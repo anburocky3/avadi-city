@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 
 import { useWard } from "@/context/wardContext";
+import { useGuestPromptStore } from "@/store/useGuestPromptStore";
 import useToast from "@/hooks/useToast";
 import { timeAgo, formatCardLocality } from "@/utils/helper";
 import { buildGoogleMapsDirectionsUrl } from "@/lib/coordinates";
@@ -56,6 +57,7 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
 }) => {
   const router = useRouter();
   const { isAuthenticated } = useWard();
+  const openGuestPrompt = useGuestPromptStore((s) => s.openGuestPrompt);
   const toast = useToast();
 
   const [activeImage, setActiveImage] = useState<string>(
@@ -216,8 +218,7 @@ export const PlaceCardDetailsClient: React.FC<PlaceCardDetailsClientProps> = ({
     e.preventDefault();
 
     if (!isAuthenticated) {
-      toast.error("Please log in before submitting a review.");
-      router.push(`/login?redirect=/explore-places/card/${place.id}`);
+      openGuestPrompt(`/explore-places/card/${place.id}`);
       return;
     }
 
