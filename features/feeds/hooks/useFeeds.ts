@@ -77,10 +77,15 @@ export function useFeeds(
         text,
       }),
     onSuccess: (comment, { feedId }) => {
+      const enrichedComment = {
+        ...comment,
+        authorAvatar:
+          comment.authorAvatar || authUser?.avatar || "/default-avatar.png",
+      };
       queryClient.setQueryData<Feed[]>(FEEDS_QUERY_KEY, (feeds = []) =>
         feeds.map((feed) =>
           String(feed.id) === String(feedId)
-            ? { ...feed, comments: [...feed.comments, comment] }
+            ? { ...feed, comments: [...feed.comments, enrichedComment] }
             : feed,
         ),
       );

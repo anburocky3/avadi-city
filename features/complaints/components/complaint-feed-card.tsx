@@ -48,6 +48,11 @@ export interface FeedPostProps {
   onUpvote: (feedId: string, complaintId?: string) => void;
   onComment: (feedId: string) => void;
   onShare: (feedId: string) => void;
+  highlightBadge?: {
+    label: string;
+    likes: number;
+    comments: number;
+  } | null;
 }
 
 const LazyFeedStaticMap = dynamic(() => import("./feed-static-map"), {
@@ -94,6 +99,7 @@ export default function ComplaintFeedCard({
   onUpvote,
   onComment,
   onShare,
+  highlightBadge,
 }: FeedPostProps) {
   const [isLiked, setIsLiked] = useState(false);
   const complaint = feed.complaint;
@@ -179,10 +185,12 @@ export default function ComplaintFeedCard({
 
   return (
     <>
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm hover:shadow-md transition-shadow"
+      <div
+        className={`w-full bg-white dark:bg-slate-900 rounded-2xl overflow-hidden transition-colors border ${
+          highlightBadge
+            ? "border-amber-300 dark:border-amber-700/80"
+            : "border-slate-200 dark:border-slate-800 hover:border-slate-300/90 dark:hover:border-slate-700"
+        }`}
       >
         {/* 1. HEADER: Author & Context */}
         <div className="p-4 sm:p-5 flex items-center justify-between">
@@ -356,43 +364,43 @@ export default function ComplaintFeedCard({
         )}
 
         {/* 3. FOOTER ACTIONS */}
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
-          <div className="flex items-center space-x-4 sm:space-x-6">
+        <div className="px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1 sm:gap-2">
             <button
               onClick={handleLike}
-              className={`flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold transition-colors active:scale-95 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 isLiked
-                  ? "text-primary"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                  ? "text-primary bg-orange-50 dark:bg-orange-950/30 font-semibold"
+                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
               }`}
             >
-              <div
-                className={`p-1.5 sm:p-2 rounded-xl transition-colors ${isLiked ? "bg-orange-500/10" : "bg-transparent"}`}
-              >
-                <ThumbsUp size={18} className={isLiked ? "fill-primary" : ""} />
-              </div>
-              <span>{feed.likesCount + (isLiked ? 1 : 0)} Upvotes</span>
+              <ThumbsUp size={16} className={isLiked ? "fill-primary" : ""} />
+              <span className="tabular-nums">
+                {feed.likesCount + (isLiked ? 1 : 0)}
+              </span>
+              <span>
+                {feed.likesCount + (isLiked ? 1 : 0) === 1 ? "Upvote" : "Upvotes"}
+              </span>
             </button>
 
             <button
               onClick={() => onComment(feed.id)}
-              className="flex items-center space-x-1.5 sm:space-x-2 text-sm font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors active:scale-95"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
             >
-              <div className="p-1.5 sm:p-2 rounded-xl bg-transparent">
-                <MessageSquare size={18} />
-              </div>
-              <span className="hidden sm:inline">Discuss</span>
+              <MessageSquare size={16} />
+              <span>Discuss</span>
             </button>
           </div>
 
           <button
             onClick={() => onShare(feed.id)}
-            className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold transition-colors active:scale-95 shadow-sm"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
           >
-            <Share2 size={18} />
+            <Share2 size={16} />
+            <span>Share</span>
           </button>
         </div>
-      </motion.div>
+      </div>
 
       {/* --- FULLSCREEN LIGHTBOX MODAL --- */}
       <AnimatePresence>
