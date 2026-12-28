@@ -95,8 +95,7 @@ export const RICH_CIVIC_CATEGORIES = [
     title: "Streetlights & Electrical",
     badge: "ELECTRICITY",
     desc: "Non-functional lights, dark stretches & pole damage",
-    image:
-      "https://images.unsplash.com/photo-1517420879524-86d64ac2f339?q=80&w=600&auto=format&fit=crop",
+    image: "/img/complaints/electrical.avif",
     gradient: "from-amber-500 to-orange-600",
     icon: Lightbulb,
     issues: [
@@ -115,8 +114,7 @@ export const RICH_CIVIC_CATEGORIES = [
     title: "Water Logging & Sewage",
     badge: "SEWAGE",
     desc: "Drainage overflow, stagnant water & illegal draining",
-    image:
-      "https://images.unsplash.com/photo-1584464491033-06628f3a6b7b?q=80&w=600&auto=format&fit=crop",
+    image: "/img/complaints/water-logging-sewage.webp",
     gradient: "from-cyan-500 to-blue-600",
     icon: Droplets,
     issues: [
@@ -633,7 +631,7 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
     try {
       const defaultImage =
         RICH_CIVIC_CATEGORIES.find((c) => c.id === data.category)?.image ||
-        "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=600&auto=format&fit=crop&q=60";
+        "/img/complaints/garbage-sanitation.avif";
 
       const uniqueNumber = Math.floor(100000 + Math.random() * 900000);
       const generatedIssueId = `AVD-${new Date().getFullYear()}-${uniqueNumber}`;
@@ -704,7 +702,7 @@ export default function ReportWizard({ onClose }: { onClose: () => void }) {
     <Modal
       isOpen={true} // Since it's an intercepted route, it's always open when rendered
       onClose={onClose}
-      showClose={false}
+      showClose={true}
       maxWidth="sm:max-w-2xl md:max-w-4xl xl:max-w-5xl"
       title={
         reportStep === 3 ? (

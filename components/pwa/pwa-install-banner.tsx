@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Download, X, Smartphone, Sparkles } from "lucide-react";
+import { Download, X, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 
@@ -16,12 +16,21 @@ export function PwaInstallBanner() {
   const [showBanner, setShowBanner] = useState<boolean>(false);
 
   useEffect(() => {
-    // Check if user previously dismissed the prompt in this session
-    const isDismissed = sessionStorage.getItem("pwa_banner_dismissed");
-    if (isDismissed) return;
+    // Check if user previously dismissed or handled the prompt permanently
+    try {
+      const isDismissed = localStorage.getItem("pwa_banner_dismissed") === "true";
+      if (isDismissed) return;
+    } catch {
+      return;
+    }
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
+      try {
+        if (localStorage.getItem("pwa_banner_dismissed") === "true") return;
+      } catch {
+        return;
+      }
       setDeferredPrompt(e as BeforeInstallPromptEvent);
       setShowBanner(true);
     };
@@ -36,6 +45,14 @@ export function PwaInstallBanner() {
     };
   }, []);
 
+  const persistDismissal = () => {
+    try {
+      localStorage.setItem("pwa_banner_dismissed", "true");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleInstallClick = async () => {
     if (!deferredPrompt) return;
 
@@ -46,13 +63,15 @@ export function PwaInstallBanner() {
       console.log("User accepted the PWA install prompt");
     }
 
+    persistDismissal();
     setDeferredPrompt(null);
     setShowBanner(false);
   };
 
   const handleDismiss = () => {
+    persistDismissal();
+    setDeferredPrompt(null);
     setShowBanner(false);
-    sessionStorage.setItem("pwa_banner_dismissed", "true");
   };
 
   if (!showBanner) return null;

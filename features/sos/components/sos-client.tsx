@@ -27,11 +27,12 @@ import {
   VolumeX,
   Share2,
   Navigation,
-  Radio,
-  Clock,
-  Compass,
+  Copy,
+  Check,
+  RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import toast from "@/utils/toast";
 
 // Path mapped to shared-components
 import { Modal } from "@/components/shared-components";
@@ -117,11 +118,28 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
 
   // Live Location Share State
   const [locatingStatus, setLocatingStatus] = useState<string | null>(null);
+  const [isLocationModalOpen, setIsLocationModalOpen] =
+    useState<boolean>(false);
+  const [locationShare, setLocationShare] = useState<{
+    lat: number;
+    lng: number;
+    accuracy?: number;
+    mapsLink: string;
+    whatsappUrl: string;
+    message: string;
+  } | null>(null);
+  const [locationError, setLocationError] = useState<{
+    title: string;
+    detail: string;
+    code?: "denied" | "insecure" | "unsupported" | "unavailable";
+  } | null>(null);
+  const [copiedLocation, setCopiedLocation] = useState<boolean>(false);
 
   // Siren Audio Alarm & Timeout State
   const [isSirenActive, setIsSirenActive] = useState<boolean>(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sirenOscRef = useRef<OscillatorNode | null>(null);
+  const sirenOsc2Ref = useRef<OscillatorNode | null>(null);
   const sirenTimerRef = useRef<number | null>(null);
   const callTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -160,9 +178,13 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
     }, 1200);
   };
 
-  const handleBloodSubmit = (data: BloodFormData) => {
-    if (addBloodRequest) {
-      addBloodRequest(data);
+  const handleBloodSubmit = async (data: BloodFormData) => {
+    const ok = addBloodRequest ? await addBloodRequest(data) : false;
+    if (!ok) {
+      toast.error(
+        "Emergency blood request service is currently unavailable. Please call 108 / 112 directly.",
+      );
+      return;
     }
     trackBloodBroadcast(data.bloodGroup, data.hospitalName);
     setBroadcastedData(data);
@@ -177,6 +199,10 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
   };
 
   const stopAudioHardware = () => {
+    if (sirenTimerRef.current) {
+      window.clearInterval(sirenTimerRef.current);
+      sirenTimerRef.current = null;
+    }
     if (sirenOscRef.current) {
       try {
         sirenOscRef.current.stop();
@@ -186,9 +212,14 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
       }
       sirenOscRef.current = null;
     }
-    if (sirenTimerRef.current) {
-      window.clearInterval(sirenTimerRef.current);
-      sirenTimerRef.current = null;
+    if (sirenOsc2Ref.current) {
+      try {
+        sirenOsc2Ref.current.stop();
+        sirenOsc2Ref.current.disconnect();
+      } catch {
+        // ignore
+      }
+      sirenOsc2Ref.current = null;
     }
     if (audioCtxRef.current) {
       try {
@@ -200,49 +231,110 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
     }
   };
 
-  // --- AUDIO SIREN SYNTHESIZER ---
+  // --- LOUD & BOLD EMERGENCY SIREN SYNTHESIZER ---
   const toggleSirenAlarm = () => {
     if (isSirenActive) {
       stopAudioHardware();
       setIsSirenActive(false);
-    } else {
-      // Start siren using Web Audio API
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext })
-            .webkitAudioContext;
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
+      return;
+    }
 
-        const osc = ctx.createOscillator();
-        const gainNode = ctx.createGain();
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
 
-        osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(650, ctx.currentTime);
-        gainNode.gain.setValueAtTime(0.3, ctx.currentTime);
-
-        osc.connect(gainNode);
-        gainNode.connect(ctx.destination);
-        osc.start();
-        sirenOscRef.current = osc;
-
-        let high = false;
-        sirenTimerRef.current = window.setInterval(() => {
-          if (sirenOscRef.current && audioCtxRef.current) {
-            high = !high;
-            sirenOscRef.current.frequency.setValueAtTime(
-              high ? 950 : 550,
-              audioCtxRef.current.currentTime + 0.05,
-            );
-          }
-        }, 350);
-
-        setIsSirenActive(true);
-        trackEvent(AnalyticsEvents.SOS_SIREN_TOGGLED, { active: true });
-      } catch (err) {
-        console.error("Audio error:", err);
+      if (ctx.state === "suspended") {
+        void ctx.resume();
       }
+
+      // Dual layered oscillators for a bold, piercing emergency siren
+      const leadOsc = ctx.createOscillator();
+      const subOsc = ctx.createOscillator();
+      const leadGain = ctx.createGain();
+      const subGain = ctx.createGain();
+      const masterGain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      const compressor = ctx.createDynamicsCompressor();
+
+      leadOsc.type = "sawtooth";
+      subOsc.type = "square";
+      leadOsc.frequency.setValueAtTime(640, ctx.currentTime);
+      subOsc.frequency.setValueAtTime(320, ctx.currentTime);
+
+      leadGain.gain.setValueAtTime(0.75, ctx.currentTime);
+      subGain.gain.setValueAtTime(0.35, ctx.currentTime);
+
+      // Emphasize mid-high frequencies where phone/laptop speakers project loudest
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(3200, ctx.currentTime);
+      filter.Q.setValueAtTime(2.5, ctx.currentTime);
+
+      // Dynamics compressor boosts perceived loudness without harsh clipping
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+      compressor.knee.setValueAtTime(6, ctx.currentTime);
+      compressor.ratio.setValueAtTime(12, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.15, ctx.currentTime);
+
+      masterGain.gain.setValueAtTime(0.95, ctx.currentTime);
+
+      leadOsc.connect(leadGain);
+      subOsc.connect(subGain);
+      leadGain.connect(filter);
+      subGain.connect(filter);
+      filter.connect(compressor);
+      compressor.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      leadOsc.start();
+      subOsc.start();
+
+      sirenOscRef.current = leadOsc;
+      sirenOsc2Ref.current = subOsc;
+
+      // Smooth continuous wail sweep (640 Hz <-> 1380 Hz)
+      const sweep = (high: boolean) => {
+        if (!sirenOscRef.current || !sirenOsc2Ref.current || !audioCtxRef.current)
+          return;
+        const now = audioCtxRef.current.currentTime;
+        const targetLead = high ? 1380 : 640;
+        const targetSub = high ? 690 : 320;
+        sirenOscRef.current.frequency.cancelScheduledValues(now);
+        sirenOsc2Ref.current.frequency.cancelScheduledValues(now);
+        sirenOscRef.current.frequency.setValueAtTime(
+          sirenOscRef.current.frequency.value,
+          now,
+        );
+        sirenOsc2Ref.current.frequency.setValueAtTime(
+          sirenOsc2Ref.current.frequency.value,
+          now,
+        );
+        sirenOscRef.current.frequency.linearRampToValueAtTime(
+          targetLead,
+          now + 0.5,
+        );
+        sirenOsc2Ref.current.frequency.linearRampToValueAtTime(
+          targetSub,
+          now + 0.5,
+        );
+      };
+
+      let high = true;
+      sweep(high);
+      sirenTimerRef.current = window.setInterval(() => {
+        high = !high;
+        sweep(high);
+      }, 520);
+
+      setIsSirenActive(true);
+      trackEvent(AnalyticsEvents.SOS_SIREN_TOGGLED, { active: true });
+    } catch (err) {
+      console.error("Audio error:", err);
+      toast.error("Could not start siren audio. Please check device volume.");
     }
   };
 
@@ -255,31 +347,142 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
   }, []);
 
   // --- LIVE LOCATION DISPATCH VIA WHATSAPP ---
-  const handleShareLocation = () => {
-    if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser");
+  const buildAndShowLocationShare = (pos: GeolocationPosition) => {
+    const { latitude, longitude, accuracy } = pos.coords;
+    const mapsLink = `https://maps.google.com/?q=${latitude},${longitude}`;
+    const message = `🚨 EMERGENCY SOS! I need immediate help in Avadi. My current GPS location: ${mapsLink}`;
+    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+    setLocatingStatus(null);
+    setLocationError(null);
+    setCopiedLocation(false);
+    setLocationShare({
+      lat: latitude,
+      lng: longitude,
+      accuracy,
+      mapsLink,
+      whatsappUrl,
+      message,
+    });
+    setIsLocationModalOpen(true);
+
+    trackEvent(AnalyticsEvents.SOS_GPS_SHARED, {
+      latitude,
+      longitude,
+    });
+  };
+
+  const handleLocationFailure = (error: GeolocationPositionError) => {
+    setLocatingStatus(null);
+    setLocationShare(null);
+
+    if (error.code === error.PERMISSION_DENIED) {
+      setLocationError({
+        code: "denied",
+        title: "Location permission is blocked",
+        detail:
+          "Please allow Location access in your browser: click the lock/info icon next to the address bar → set Location to Allow → then click Retry below.",
+      });
+    } else if (error.code === error.POSITION_UNAVAILABLE) {
+      setLocationError({
+        code: "unavailable",
+        title: "GPS location is currently unavailable",
+        detail:
+          "Turn on Location Services (GPS) on your device and check your internet connection, then click Retry.",
+      });
+    } else {
+      setLocationError({
+        code: "unavailable",
+        title: "Location request timed out",
+        detail:
+          "Could not get a GPS fix quickly. Make sure device Location is turned on and click Retry.",
+      });
+    }
+    setIsLocationModalOpen(true);
+  };
+
+  const handleShareLocation = async () => {
+    setLocationError(null);
+
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setLocationShare(null);
+      setLocationError({
+        code: "insecure",
+        title: "Secure connection required for GPS",
+        detail:
+          "Browsers block live location on non-HTTPS addresses. Open this site via HTTPS or http://localhost:3000 to share live GPS.",
+      });
+      setIsLocationModalOpen(true);
       return;
     }
-    setLocatingStatus("Fetching GPS coordinates...");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocatingStatus(null);
-        const { latitude, longitude } = pos.coords;
-        const mapsLink = `https://maps.google.com/?q=${latitude},${longitude}`;
-        const message = `🚨 EMERGENCY SOS! I need immediate help in Avadi. My current GPS location: ${mapsLink}`;
-        const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
-        trackEvent(AnalyticsEvents.SOS_GPS_SHARED, {
-          latitude,
-          longitude,
+
+    if (!navigator.geolocation) {
+      setLocationShare(null);
+      setLocationError({
+        code: "unsupported",
+        title: "Geolocation is not supported",
+        detail:
+          "Your browser does not support GPS location sharing. Please open this page in Chrome or Safari.",
+      });
+      setIsLocationModalOpen(true);
+      return;
+    }
+
+    // Detect if user already denied permission so we show clear instructions immediately
+    try {
+      if (navigator.permissions?.query) {
+        const perm = await navigator.permissions.query({
+          name: "geolocation",
         });
-        window.open(whatsappUrl, "_blank");
-      },
+        if (perm.state === "denied") {
+          setLocationShare(null);
+          setLocationError({
+            code: "denied",
+            title: "Location permission is blocked",
+            detail:
+              "Click the lock/site-settings icon beside the URL → change Location to Allow → then tap Retry.",
+          });
+          setIsLocationModalOpen(true);
+          return;
+        }
+      }
+    } catch {
+      // ignore on browsers that do not support permissions query for geolocation
+    }
+
+    setLocatingStatus("Requesting location...");
+
+    // 1. Try high-accuracy GPS first
+    navigator.geolocation.getCurrentPosition(
+      buildAndShowLocationShare,
       (error) => {
-        setLocatingStatus(null);
-        alert(`Location permission denied or unavailable: ${error.message}`);
+        // If permission was explicitly denied, do not retry
+        if (error.code === error.PERMISSION_DENIED) {
+          handleLocationFailure(error);
+          return;
+        }
+        // 2. Automatic fallback to faster network/coarse location
+        setLocatingStatus("Retrying with network location...");
+        navigator.geolocation.getCurrentPosition(
+          buildAndShowLocationShare,
+          handleLocationFailure,
+          { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+        );
       },
-      { enableHighAccuracy: true, timeout: 10000 },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 },
     );
+  };
+
+  const handleCopyLocationLink = async () => {
+    if (!locationShare) return;
+    try {
+      await navigator.clipboard.writeText(locationShare.message);
+      setCopiedLocation(true);
+      toast.success("Location message copied!");
+      setTimeout(() => setCopiedLocation(false), 2500);
+    } catch {
+      toast.error("Could not copy automatically. Please copy the link manually.");
+    }
   };
 
   return (
@@ -379,29 +582,30 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
         </p>
 
         {/* Quick Rapid Action Toolbar (Siren Alarm + Share GPS) */}
-        <div className="grid grid-cols-2 gap-3 w-full max-w-md mt-5">
+        <div className="grid grid-cols-2 gap-3 w-full max-w-lg mt-5">
           {/* 1. Audible Siren Alert Synthesizer */}
           <button
             type="button"
             onClick={toggleSirenAlarm}
-            className={`flex items-center justify-center gap-2 py-3 px-4 rounded-2xl font-bold text-xs cursor-pointer transition-all border shadow-md active:scale-95 ${
+            aria-pressed={isSirenActive}
+            className={`min-h-12 flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl font-black text-xs sm:text-sm tracking-wide cursor-pointer transition-all border-2 shadow-sm active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 ${
               isSirenActive
-                ? "bg-red-600 text-white border-red-400 animate-bounce shadow-red-500/40"
-                : "bg-white/80 dark:bg-slate-900/80 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-800 dark:text-slate-200 border-rose-200 dark:border-rose-900/60 shadow-slate-200/50 dark:shadow-none"
+                ? "bg-red-600 text-white border-red-300 ring-4 ring-red-500/40 animate-pulse shadow-lg shadow-red-600/50"
+                : "bg-white/95 dark:bg-slate-900/95 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-400 dark:border-rose-700 shadow-rose-200/40 dark:shadow-none"
             }`}
           >
             {isSirenActive ? (
               <>
-                <VolumeX size={18} className="animate-spin" />
-                <span>STOP ALARM</span>
+                <VolumeX size={18} className="shrink-0 animate-spin" />
+                <span className="truncate">STOP ALARM</span>
               </>
             ) : (
               <>
                 <Volume2
                   size={18}
-                  className="text-rose-600 dark:text-rose-400"
+                  className="shrink-0 text-rose-600 dark:text-rose-400"
                 />
-                <span>SOUND SIREN</span>
+                <span className="truncate">SOUND SIREN</span>
               </>
             )}
           </button>
@@ -410,60 +614,71 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
           <button
             type="button"
             onClick={handleShareLocation}
-            className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl font-bold text-xs cursor-pointer transition-all border border-emerald-300 dark:border-emerald-800 bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-md shadow-emerald-600/25 active:scale-95"
+            className="min-h-12 flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl font-extrabold text-xs sm:text-sm tracking-wide cursor-pointer transition-all border-2 border-emerald-400/70 dark:border-emerald-700 bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-sm shadow-emerald-600/25 active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
           >
-            <Navigation size={17} className="animate-pulse" />
-            <span>{locatingStatus ? "Locating..." : "SHARE LIVE GPS"}</span>
+            <Navigation size={18} className="shrink-0 animate-pulse" />
+            <span className="truncate">
+              {locatingStatus ? "Locating..." : "SHARE LIVE GPS"}
+            </span>
           </button>
         </div>
       </div>
 
       {/* Navigation Tabs: Helplines vs Local Police Stations */}
-      <div className="flex items-center p-1.5 rounded-2xl bg-slate-100/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-inner">
+      <div
+        role="tablist"
+        aria-label="Emergency directory sections"
+        className="grid grid-cols-2 items-stretch gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 shadow-inner"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "helplines"}
           onClick={() => setActiveTab("helplines")}
-          className={`flex-1 py-2.5 rounded-xl font-extrabold text-xs tracking-wide transition-all cursor-pointer flex items-center justify-center gap-2 ${
+          className={`min-h-13 w-full py-3 px-3 sm:px-4 rounded-xl font-extrabold text-xs sm:text-[13px] tracking-wide transition-all cursor-pointer flex items-center justify-center gap-2 text-center leading-snug focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-1 ${
             activeTab === "helplines"
-              ? "bg-linear-to-r from-rose-600 to-red-600 text-white shadow-md shadow-rose-600/30"
-              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              ? "bg-linear-to-r from-rose-600 to-red-600 text-white shadow-md shadow-rose-600/30 border border-white/20"
+              : "bg-white/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 border border-transparent hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
           }`}
         >
-          <Sparkles size={15} />
+          <Sparkles size={16} className="shrink-0" />
           <span>DIRECT HELPLINES</span>
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "stations"}
           onClick={() => setActiveTab("stations")}
-          className={`flex-1 py-2.5 rounded-xl font-extrabold text-xs tracking-wide transition-all cursor-pointer flex items-center justify-center gap-2 ${
+          className={`min-h-13 w-full py-3 px-3 sm:px-4 rounded-xl font-extrabold text-xs sm:text-[13px] tracking-wide transition-all cursor-pointer flex items-center justify-center gap-2 text-center leading-snug focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
             activeTab === "stations"
-              ? "bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30"
-              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              ? "bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 border border-white/20"
+              : "bg-white/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 border border-transparent hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
           }`}
         >
-          <Building2 size={15} />
+          <Building2 size={16} className="shrink-0" />
           <span>AVADI POLICE STATIONS</span>
         </button>
       </div>
 
       {/* 3. Emergency Contacts / Helplines Tab Content */}
       {activeTab === "helplines" ? (
-        <div className="space-y-3.5">
-          <div className="flex items-center justify-between px-1">
+        <div role="tabpanel" className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <h2 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <Sparkles size={14} className="text-rose-500" />
-              State & Rapid Emergency Lines
+              <Sparkles size={14} className="text-rose-500 shrink-0" />
+              State &amp; Rapid Emergency Lines
             </h2>
-            <span className="text-[10px] font-black text-rose-600 dark:text-rose-400 uppercase bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded-md border border-rose-200 dark:border-rose-900">
+            <span className="text-[10px] font-black text-rose-600 dark:text-rose-400 uppercase bg-rose-50 dark:bg-rose-950/60 px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-900 whitespace-nowrap shrink-0">
               Toll-Free 24/7
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-3.5">
             {initialContacts.map((contact) => {
               const IconComp = ICON_MAP[contact.iconName] || ShieldAlert;
               return (
-                <div
+                <button
+                  type="button"
                   key={contact.id}
                   onClick={() =>
                     handleCallTrigger({
@@ -471,19 +686,23 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
                       number: contact.number,
                     })
                   }
-                  className={`group rounded-3xl p-4.5 ${contact.cardBg} ${contact.border} cursor-pointer transition-all duration-200 hover:-translate-y-1 active:scale-[0.98] flex flex-col justify-between min-h-38 space-y-3 relative overflow-hidden backdrop-blur-md`}
+                  className={`group w-full text-left rounded-2xl p-4 ${contact.cardBg} ${contact.border} cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] flex flex-col justify-between min-h-42 gap-3 relative overflow-hidden backdrop-blur-md min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2 w-full">
                     <div
-                      className={`p-3 rounded-2xl ${contact.iconBg} group-hover:scale-115 transition-transform duration-200`}
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${contact.iconBg} group-hover:scale-110 transition-transform duration-200`}
                     >
-                      <IconComp size={22} />
+                      <IconComp size={20} />
                     </div>
-                    <span className={contact.numBadge}>{contact.number}</span>
+                    <span
+                      className={`${contact.numBadge} whitespace-nowrap text-[11px] sm:text-xs`}
+                    >
+                      {contact.number}
+                    </span>
                   </div>
 
-                  <div>
-                    <h3 className="font-black text-xs sm:text-sm text-slate-950 dark:text-white tracking-tight">
+                  <div className="w-full min-w-0">
+                    <h3 className="font-black text-xs sm:text-sm text-slate-950 dark:text-white tracking-tight leading-snug">
                       {contact.title}
                     </h3>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate mt-0.5">
@@ -492,44 +711,47 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
                   </div>
 
                   {/* Micro Call Now Pill */}
-                  <div className="flex items-center gap-1 text-[10px] font-extrabold text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white transition-colors pt-0.5 border-t border-slate-200/50 dark:border-slate-800/50">
-                    <Phone size={11} />
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-600 dark:text-slate-300 group-hover:text-slate-950 dark:group-hover:text-white transition-colors pt-2 border-t border-slate-200/60 dark:border-slate-700/60 w-full">
+                    <Phone size={12} className="shrink-0" />
                     <span>TAP TO CALL</span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
       ) : (
         /* Avadi Local Police Stations Directory Tab Content */
-        <div className="space-y-3.5">
-          <div className="flex items-center justify-between px-1">
+        <div role="tabpanel" className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <h2 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <ShieldAlert size={14} className="text-blue-500" />
+              <ShieldAlert size={14} className="text-blue-500 shrink-0" />
               Avadi Police Commissionerate Stations
             </h2>
-            <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-900">
+            <span className="text-[10px] font-black text-blue-600 dark:text-blue-400 uppercase bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-900 whitespace-nowrap shrink-0">
               Direct Desk Lines
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3">
+          <div className="grid grid-cols-1 gap-3.5">
             {avadiPoliceStationsData.map((station) => (
               <div
                 key={station.id}
-                className="p-4 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-600 shadow-sm hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group backdrop-blur-md"
+                className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 border-2 border-slate-200 dark:border-slate-800 hover:border-blue-500 dark:hover:border-blue-500 shadow-sm hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 group backdrop-blur-md"
               >
-                <div className="flex items-start gap-3">
-                  <div className="p-2.5 rounded-xl bg-blue-600 text-white shadow-md shadow-blue-600/30 shrink-0 group-hover:scale-110 transition-transform">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-linear-to-tr from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                     <ShieldAlert size={20} />
                   </div>
-                  <div>
-                    <h3 className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="font-black text-xs sm:text-sm text-slate-950 dark:text-white leading-snug">
                       {station.name}
                     </h3>
-                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1 mt-0.5">
-                      <MapPin size={11} className="text-rose-500 shrink-0" />
+                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-start gap-1 mt-1">
+                      <MapPin
+                        size={12}
+                        className="text-rose-500 shrink-0 mt-0.5"
+                      />
                       <span>
                         {station.location} · {station.landmark}
                       </span>
@@ -537,7 +759,7 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                <div className="flex items-center justify-end gap-2 w-full sm:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() =>
@@ -546,9 +768,9 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
                         number: station.phone,
                       })
                     }
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-mono font-bold text-xs shadow-md shadow-blue-600/25 cursor-pointer active:scale-95 transition-all"
+                    className="flex-1 sm:flex-initial min-h-11 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-mono font-bold text-xs sm:text-sm shadow-sm shadow-blue-600/25 cursor-pointer active:scale-95 transition-all whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                   >
-                    <Phone size={13} />
+                    <Phone size={14} className="shrink-0" />
                     <span>{station.phone}</span>
                   </button>
                   {station.officerPhone && station.officerPhone !== "103" && (
@@ -560,10 +782,11 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
                           number: station.officerPhone,
                         })
                       }
-                      className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer transition-colors"
+                      aria-label={`Call secondary helpline for ${station.name}`}
+                      className="min-w-11 min-h-11 inline-flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer active:scale-95 transition-all shrink-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                       title="Secondary Helpline"
                     >
-                      <PhoneCall size={14} />
+                      <PhoneCall size={16} />
                     </button>
                   )}
                 </div>
@@ -574,20 +797,21 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
       )}
 
       {/* 4. Avadi Municipality Helpline Card */}
-      <div
+      <button
+        type="button"
         onClick={() => handleCallTrigger(municipalityContact)}
-        className="w-full p-4.5 rounded-3xl bg-linear-to-r from-blue-600/10 via-indigo-600/15 to-violet-600/10 dark:from-slate-900 dark:via-indigo-950/50 dark:to-slate-900 border-2 border-indigo-300/80 dark:border-indigo-800/80 hover:border-indigo-500 dark:hover:border-indigo-500 shadow-sm hover:shadow-xl hover:shadow-indigo-500/15 transition-all flex items-center justify-between cursor-pointer active:scale-[0.99] group hover:-translate-y-0.5 backdrop-blur-md"
+        className="w-full text-left p-4 min-h-16 rounded-2xl bg-linear-to-r from-blue-600/10 via-indigo-600/15 to-violet-600/10 dark:from-slate-900 dark:via-indigo-950/50 dark:to-slate-900 border-2 border-indigo-300/80 dark:border-indigo-800/80 hover:border-indigo-500 dark:hover:border-indigo-500 shadow-sm hover:shadow-xl hover:shadow-indigo-500/15 transition-all flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 cursor-pointer active:scale-[0.99] group hover:-translate-y-0.5 backdrop-blur-md overflow-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
       >
-        <div className="flex items-center gap-3.5">
-          <div className="p-3 rounded-2xl bg-linear-to-tr from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/30 shrink-0 group-hover:scale-115 transition-transform duration-200">
-            <Building2 size={24} />
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-linear-to-tr from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-200">
+            <Building2 size={20} />
           </div>
-          <div className="text-left min-w-0">
-            <div className="flex items-center gap-2">
+          <div className="text-left min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="font-black text-xs sm:text-sm text-slate-950 dark:text-white tracking-tight">
                 {municipalityContact.title}
               </h3>
-              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-600 text-white shadow-xs">
+              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg bg-indigo-600 text-white shadow-xs whitespace-nowrap shrink-0">
                 TOLL-FREE
               </span>
             </div>
@@ -597,25 +821,23 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="font-mono text-xs sm:text-sm font-black px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white shadow-md shadow-indigo-600/30">
-            {municipalityContact.number}
+        <div className="flex items-center justify-end gap-2 w-full sm:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-indigo-200/50 dark:border-indigo-800/40">
+          <span className="min-h-10 inline-flex items-center gap-2 font-mono text-xs sm:text-sm font-black px-4 py-2 rounded-xl bg-indigo-600 text-white shadow-sm shadow-indigo-600/30 whitespace-nowrap">
+            <Phone size={14} className="shrink-0" />
+            <span>{municipalityContact.number}</span>
           </span>
-          <Phone
-            size={16}
-            className="text-indigo-600 dark:text-indigo-400 group-hover:scale-120 transition-transform"
-          />
         </div>
-      </div>
+      </button>
 
       {/* 5. Additional Civic Support Utilities (Urgent Blood + 24/7 Healthcare) */}
       <div className="space-y-3.5 pt-1">
         {/* Request Urgent Blood Donor Button */}
         <button
+          type="button"
           onClick={() => setIsBloodModalOpen(true)}
-          className="w-full py-4 px-5 bg-linear-to-r from-red-600 via-rose-600 to-red-700 hover:from-red-500 hover:via-rose-500 hover:to-red-600 text-white rounded-3xl font-black shadow-xl shadow-rose-600/30 hover:shadow-2xl hover:shadow-rose-600/40 active:scale-[0.99] transition-all text-xs sm:text-sm flex items-center justify-center gap-3 cursor-pointer border-2 border-white/30"
+          className="w-full min-h-14 py-4 px-5 bg-linear-to-r from-red-600 via-rose-600 to-red-700 hover:from-red-500 hover:via-rose-500 hover:to-red-600 text-white rounded-2xl font-black shadow-lg shadow-rose-600/30 hover:shadow-xl hover:shadow-rose-600/40 active:scale-[0.99] transition-all text-xs sm:text-sm flex items-center justify-center gap-3 cursor-pointer border-2 border-white/30 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
         >
-          <HelpingHand size={20} className="animate-pulse" />
+          <HelpingHand size={20} className="shrink-0 animate-pulse" />
           <span className="tracking-wide">
             {t("requestBloodBtn") || "REQUEST URGENT BLOOD DONOR"}
           </span>
@@ -624,18 +846,18 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
         {/* 24/7 Hospitals & Pharmacies Directory Link Card */}
         <Link
           href="/healthcare"
-          className="w-full p-4.5 rounded-3xl bg-linear-to-r from-slate-950 via-slate-900 to-indigo-950 text-white border-2 border-rose-500/40 hover:border-rose-400 shadow-xl shadow-indigo-950/30 hover:shadow-2xl transition-all flex items-center justify-between group cursor-pointer text-left hover:-translate-y-0.5"
+          className="w-full min-h-16 p-4 rounded-2xl bg-linear-to-r from-slate-950 via-slate-900 to-indigo-950 text-white border-2 border-rose-500/40 hover:border-rose-400 shadow-lg shadow-indigo-950/30 hover:shadow-xl transition-all flex items-center justify-between gap-3 group cursor-pointer text-left hover:-translate-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2"
         >
-          <div className="flex items-center gap-3.5">
-            <div className="p-3 rounded-2xl bg-rose-600 text-white border border-rose-400 shrink-0 group-hover:scale-115 transition-transform duration-200 shadow-lg shadow-rose-600/40">
-              <HeartPulse size={22} className="animate-pulse" />
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-rose-600 text-white border border-rose-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-200 shadow-md shadow-rose-600/40">
+              <HeartPulse size={20} className="animate-pulse" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-black text-xs sm:text-sm text-white tracking-tight">
                   {t("healthcareBannerTitle") || "24/7 HOSPITALS & PHARMACIES"}
                 </h3>
-                <span className="bg-linear-to-r from-rose-500 to-pink-500 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-full shadow-xs">
+                <span className="bg-linear-to-r from-rose-500 to-pink-500 text-white text-[10px] font-black uppercase px-2 py-0.5 rounded-lg shadow-xs shrink-0">
                   {t("medicalBadge") || "Medical"}
                 </span>
               </div>
@@ -647,10 +869,12 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
           </div>
 
           <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400 group-hover:text-rose-300 transition-colors shrink-0 pl-2">
-            <span>{t("viewList") || "View List"}</span>
+            <span className="hidden min-[380px]:inline">
+              {t("viewList") || "View List"}
+            </span>
             <ArrowRight
-              size={15}
-              className="group-hover:translate-x-1.5 transition-transform"
+              size={16}
+              className="group-hover:translate-x-1 transition-transform"
             />
           </div>
         </Link>
@@ -686,7 +910,13 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
             </p>
 
             <button
-              onClick={() => setSelectedCallCard(null)}
+              onClick={() => {
+                if (callTimerRef.current) {
+                  clearTimeout(callTimerRef.current);
+                  callTimerRef.current = null;
+                }
+                setSelectedCallCard(null);
+              }}
               className="w-full py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-2xl font-bold transition text-xs cursor-pointer"
             >
               {t("cancelCall") || "Cancel"}
@@ -785,6 +1015,113 @@ export const SosClient: React.FC<SosClientProps> = ({ initialContacts }) => {
             {t("submitBroadcastBtn") || "Broadcast Red Alert"}
           </button>
         </form>
+      </Modal>
+
+      {/* Live GPS Location Share Modal (WhatsApp + Copy + Retry) */}
+      <Modal
+        isOpen={isLocationModalOpen}
+        onClose={() => setIsLocationModalOpen(false)}
+        title={
+          locationShare
+            ? "Share Live Location on WhatsApp"
+            : "Location Access Needed"
+        }
+      >
+        {locationShare ? (
+          <div className="space-y-4 pt-1">
+            <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-200 dark:border-emerald-800/70 space-y-2">
+              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-black text-xs uppercase tracking-wider">
+                <MapPin size={15} className="shrink-0" />
+                <span>GPS Coordinates Ready</span>
+              </div>
+              <p className="font-mono font-bold text-xs sm:text-sm text-slate-900 dark:text-white break-all">
+                {locationShare.lat.toFixed(6)}, {locationShare.lng.toFixed(6)}
+              </p>
+              {typeof locationShare.accuracy === "number" && (
+                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Accuracy: ±{Math.round(locationShare.accuracy)} meters
+                </p>
+              )}
+            </div>
+
+            <a
+              href={locationShare.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-13 py-3.5 px-4 rounded-2xl bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition active:scale-[0.99]"
+            >
+              <Share2 size={18} className="shrink-0" />
+              <span>SEND ON WHATSAPP</span>
+            </a>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleCopyLocationLink}
+                className="min-h-11 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+              >
+                {copiedLocation ? (
+                  <>
+                    <Check size={15} className="text-emerald-600" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={15} />
+                    <span>Copy Message</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleShareLocation}
+                disabled={!!locatingStatus}
+                className="min-h-11 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition disabled:opacity-60"
+              >
+                <RefreshCw
+                  size={15}
+                  className={locatingStatus ? "animate-spin" : ""}
+                />
+                <span>{locatingStatus ? "Updating..." : "Refresh GPS"}</span>
+              </button>
+            </div>
+          </div>
+        ) : locationError ? (
+          <div className="space-y-4 pt-1">
+            <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-200 dark:border-rose-800/70 space-y-2">
+              <h3 className="font-black text-sm text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertOctagon size={18} className="shrink-0" />
+                <span>{locationError.title}</span>
+              </h3>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
+                {locationError.detail}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={handleShareLocation}
+                disabled={!!locatingStatus}
+                className="flex-1 min-h-12 py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition disabled:opacity-60"
+              >
+                <RefreshCw
+                  size={16}
+                  className={locatingStatus ? "animate-spin" : ""}
+                />
+                <span>{locatingStatus ? "Locating..." : "Allow & Retry GPS"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsLocationModalOpen(false)}
+                className="min-h-12 py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );
