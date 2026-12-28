@@ -143,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm md:hidden"
+            className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm md:hidden"
             onClick={onClose}
           />
         )}
@@ -154,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         initial={false}
         transition={{ type: "spring", damping: 25, stiffness: 200 }}
         data-collapsed={isCollapsed}
-        className={`${isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"} group fixed md:sticky top-0 left-0 z-50 md:z-auto flex flex-col w-72 sm:w-80 md:w-72 h-screen bg-white dark:bg-slate-950 border-r border-slate-200/80 dark:border-slate-800/80 p-5 sm:p-6 md:p-4 select-none shrink-0 shadow-2xl md:shadow-none transition-[width,transform] duration-200 md:data-[collapsed=true]:w-20`}
+        className={`${isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"} group fixed md:sticky top-0 left-0 z-[70] md:z-auto flex flex-col w-72 sm:w-80 md:w-72 h-dvh bg-white dark:bg-slate-950 border-r border-slate-200/80 dark:border-slate-800/80 p-5 sm:p-6 md:p-4 select-none shrink-0 shadow-2xl md:shadow-none transition-[width,transform] duration-200 md:data-[collapsed=true]:w-20`}
       >
         {/* Logo & Mobile Close X */}
         <div
@@ -168,7 +168,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
           >
             <div
-              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 shadow-md flex items-center justify-center overflow-hidden shrink-0 group-hover:scale-105 transition-transform ${isCollapsed ? "h-11 w-11" : ""}`}
+              className={`rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 shadow-md flex items-center justify-center overflow-hidden shrink-0 group-hover:scale-105 transition-transform ${isCollapsed ? "h-11 w-11" : "w-12 h-12 sm:w-14 sm:h-14"}`}
             >
               <img
                 src="/logo.png"
@@ -207,7 +207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label={
             isLoadingAuth ? "Loading ward" : `Select Ward ${activeWard.id}`
           }
-          className={`w-full max-w-full flex items-center justify-between p-3.5 mb-6 rounded-2xl bg-linear-to-r from-orange-500/10 via-amber-500/5 to-transparent border border-orange-500/20 hover:border-orange-500/40 text-left transition cursor-pointer shadow-sm group overflow-hidden box-border ${isCollapsed ? "mx-auto h-12 w-12 justify-center ps-8" : ""}`}
+          className={`w-full max-w-full flex items-center justify-between p-3.5 mb-6 rounded-2xl bg-linear-to-r from-orange-500/10 via-amber-500/5 to-transparent border border-orange-500/20 hover:border-orange-500/40 text-left transition cursor-pointer shadow-sm group overflow-hidden box-border ${isCollapsed ? "mx-auto h-12 w-12 justify-center p-0" : ""}`}
         >
           <div
             className={`flex items-center space-x-3 min-w-0 flex-1 pr-2 ${isCollapsed ? "flex-none p-0" : ""}`}
@@ -263,7 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={onClose}
                     title={item.name}
                     aria-label={item.name}
-                    className={`flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center ps-8" : ""} ${
+                    className={`flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center p-0 space-x-0" : ""} ${
                       item.isSOS
                         ? isActive
                           ? "bg-rose-600 text-white shadow-lg shadow-rose-600/30"
@@ -308,7 +308,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={onClose}
                     title={item.name}
                     aria-label={item.name}
-                    className={`flex items-center justify-between px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center ps-8" : ""} ${
+                    className={`flex items-center justify-between px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-95 ${isCollapsed ? "mx-auto h-12 w-12 justify-center p-0" : ""} ${
                       isActive
                         ? "bg-teal-700 text-white shadow-lg shadow-teal-700/25"
                         : "text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900"
@@ -352,7 +352,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Footer Settings / Theme Toggle */}
         <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800/80 mt-auto flex items-center justify-between">
           <div
-            className={`flex items-center space-x-3 ${isCollapsed ? "justify-center" : ""}`}
+            className={`flex items-center space-x-3 min-w-0 ${isCollapsed ? "justify-center w-full" : ""}`}
           >
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-linear-to-tr from-indigo-600 via-purple-600 to-violet-600 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0 overflow-hidden ring-1 ring-black/5 dark:ring-white/10">
               {isLoadingAuth ? (
@@ -367,8 +367,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span>{authUser?.name?.charAt(0)}</span>
               )}
             </div>
-            <div className={isCollapsed ? "hidden" : "flex flex-col"}>
-              <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white leading-tight">
+            <div className={isCollapsed ? "hidden" : "flex flex-col min-w-0"}>
+              <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white leading-tight truncate">
                 {isLoadingAuth ? (
                   <span className="block h-3 w-20 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
                 ) : (
@@ -379,22 +379,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 Ward {activeWard.id}
               </span>
             </div>
-          </div>
-
-          <div
-            className={isCollapsed ? "hidden" : "flex items-center space-x-1.5"}
-          >
-            <motion.button
-              whileTap={{ scale: 0.9 }}
-              onClick={async () => {
-                await logout();
-                if (onClose) onClose();
-              }}
-              className="w-full flex items-center space-x-3.5 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all cursor-pointer text-left active:scale-95"
-              aria-label="Toggle theme"
-            >
-              <LogOut size={18} className="shrink-0" />
-            </motion.button>
           </div>
         </div>
       </motion.aside>

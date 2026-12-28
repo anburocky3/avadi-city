@@ -37,7 +37,7 @@ export default function ComplaintsOverviewClient() {
     useState<OfficialAdminData | null>(null);
 
   return (
-    <div className="p-4 sm:p-6 max-w-4xl mx-auto md:max-w-full space-y-6 font-sans select-none">
+    <div className="relative p-4 sm:p-6 max-w-4xl mx-auto md:max-w-full space-y-6 font-sans">
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -274,8 +274,10 @@ export default function ComplaintsOverviewClient() {
 
       {/* Floating Plus Button to Report Issue */}
       <button
+        type="button"
+        aria-label="Report Issue"
         onClick={() => router.push("/complaints/report")}
-        className="fixed bottom-20 right-4 z-40 md:absolute md:bottom-auto md:top-0 md:right-0 md:mt-1 w-14 h-14 rounded-full bg-primary hover:bg-orange-600 text-white flex items-center justify-center shadow-xl hover:shadow-2xl active:scale-95 transition-all cursor-pointer"
+        className="fixed bottom-20 right-4 md:bottom-8 md:right-8 z-40 w-14 h-14 rounded-full bg-primary hover:bg-orange-600 text-white flex items-center justify-center shadow-xl hover:shadow-2xl active:scale-95 transition-all cursor-pointer"
       >
         <Plus size={26} />
       </button>

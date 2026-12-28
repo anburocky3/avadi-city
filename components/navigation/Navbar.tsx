@@ -14,6 +14,7 @@ import {
   MapPin,
   ChevronDown,
   ShieldCheck,
+  ShieldAlert,
   LifeBuoy,
 } from "lucide-react";
 
@@ -138,6 +139,16 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
 
         {/* Right Section: Clean Action Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {/* Desktop SOS Emergency Button (mirrors mobile bottom-bar SOS shield) */}
+          <Link
+            href="/sos"
+            aria-label="SOS Emergency"
+            className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-linear-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-black text-xs tracking-wide shadow-md shadow-rose-600/30 border border-rose-400/50 transition active:scale-95 shrink-0"
+          >
+            <ShieldAlert size={15} className="shrink-0 animate-pulse" />
+            <span>SOS</span>
+          </Link>
+
           {/* Action Icons Pill */}
           <div className="flex items-center bg-slate-100/80 dark:bg-slate-800/60 rounded-full border border-slate-200/60 dark:border-slate-800 p-1 gap-1 shadow-2xs">
             {/* Theme Toggle */}
@@ -280,7 +291,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onMenuClick }) => {
           ) : (
             /* Unauthenticated Guest CTA */
             <Link
-              href="/get-started"
+              href="/login"
               className="px-4 py-2 sm:py-2.5 rounded-xl bg-primary hover:bg-orange-600 text-white font-extrabold text-xs transition shadow-sm active:scale-95 shrink-0"
             >
               Sign In
